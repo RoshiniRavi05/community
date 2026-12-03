@@ -220,7 +220,7 @@ export const LoginView: React.FC<LoginViewProps> = ({ onLoginSuccess }) => {
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="doctor@dwargasai.in or manager@dwargasai.in"
+                placeholder="doctor@dwargasai.in, developer@dwargasai.in, or manager@dwargasai.in"
                 className="w-full px-3 py-2 rounded-xl border border-stone-300 dark:border-stone-700 bg-white dark:bg-[#0c1017] text-xs text-[#2D3328] dark:text-white placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#556947]"
               />
             </div>

@@ -118,6 +118,11 @@ export const Header: React.FC<HeaderProps> = ({
                   <Stethoscope className="w-3.5 h-3.5 text-emerald-400" />
                   <span>Doctor: Approver</span>
                 </>
+              ) : currentUser.role === 'developer' ? (
+                <>
+                  <ClipboardCheck className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Developer: Scheduler</span>
+                </>
               ) : (
                 <>
                   <ClipboardCheck className="w-3.5 h-3.5 text-amber-400" />

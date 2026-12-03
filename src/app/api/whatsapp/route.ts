@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { getDatabase, saveDatabase, logAuditAction } from '@/lib/db/storage';
+import { requireSessionUser } from '@/lib/auth/session';
 import { sendWhatsAppMessage, processInboundWebhook } from '@/lib/whatsapp/api';
 
 export async function GET() {
-  const db = getDatabase();
+  const db = await getDatabase();
   return NextResponse.json({
     config: {
       ...db.whatsappConfig,
@@ -14,9 +15,13 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
+    const auth = await requireSessionUser(req);
+    if ('response' in auth) return auth.response;
+
     const body = await req.json();
-    const { action, recipientPhone, messageText, mediaUrl, payload, user = 'Admin' } = body;
-    const db = getDatabase();
+    const { action, recipientPhone, messageText, mediaUrl, payload } = body;
+    const user = `${auth.user.name} (${auth.user.role})`;
+    const db = await getDatabase();
 
     if (action === 'SEND_TEST') {
       const res = await sendWhatsAppMessage(
@@ -28,7 +33,7 @@ export async function POST(req: Request) {
       );
 
       if (res.success) {
-        logAuditAction(user, 'TEST_MESSAGE_SENT', `Sent direct test message to ${recipientPhone}`);
+        await logAuditAction(user, 'TEST_MESSAGE_SENT', `Sent direct test message to ${recipientPhone}`);
       }
 
       return NextResponse.json(res);
@@ -38,6 +43,7 @@ export async function POST(req: Request) {
       // Handles test incoming webhook (e.g. STOP keyword or delivery receipt)
       let optOutHandled = false;
       let statusHandled = false;
+      const optOutEvents: { phone: string; keyword: string }[] = [];
 
       processInboundWebhook(
         payload,
@@ -50,7 +56,7 @@ export async function POST(req: Request) {
             member.isUnsubscribed = true;
             member.notes = `Opted out automatically via webhook keyword ${keyword} at ${new Date().toISOString()}`;
           }
-          logAuditAction('Webhook Listener', 'OPTOUT_RECEIVED', `Suppression list added phone ${phone} via keyword ${keyword}`);
+          optOutEvents.push({ phone, keyword });
         },
         (wamid, status, errorReason) => {
           statusHandled = true;
@@ -64,7 +70,11 @@ export async function POST(req: Request) {
         }
       );
 
-      saveDatabase(db);
+      for (const evt of optOutEvents) {
+        await logAuditAction('Webhook Listener', 'OPTOUT_RECEIVED', `Suppression list added phone ${evt.phone} via keyword ${evt.keyword}`, db);
+      }
+
+      await saveDatabase(db);
       return NextResponse.json({ success: true, optOutHandled, statusHandled });
     }
 
@@ -75,8 +85,8 @@ export async function POST(req: Request) {
       if (integrationMode !== undefined) db.whatsappConfig.integrationMode = integrationMode;
       if (defaultDispatchMethod !== undefined) db.whatsappConfig.defaultDispatchMethod = defaultDispatchMethod;
 
-      saveDatabase(db);
-      logAuditAction(user, 'COMMUNITY_CONFIG_UPDATED', `Updated WhatsApp Community settings: ${communityName || 'Main'}`);
+      await saveDatabase(db);
+      await logAuditAction(user, 'COMMUNITY_CONFIG_UPDATED', `Updated WhatsApp Community settings: ${communityName || 'Main'}`);
       return NextResponse.json({ success: true, config: db.whatsappConfig });
     }
 
@@ -110,8 +120,8 @@ export async function POST(req: Request) {
         db.whatsappConfig.communityGroups.push(newGroup);
       }
 
-      saveDatabase(db);
-      logAuditAction(user, 'COMMUNITY_GROUP_SAVED', `Saved WhatsApp Community group: ${group.name}`);
+      await saveDatabase(db);
+      await logAuditAction(user, 'COMMUNITY_GROUP_SAVED', `Saved WhatsApp Community group: ${group.name}`);
       return NextResponse.json({ success: true, config: db.whatsappConfig });
     }
 
@@ -119,8 +129,8 @@ export async function POST(req: Request) {
       const { groupId } = body;
       if (db.whatsappConfig.communityGroups) {
         db.whatsappConfig.communityGroups = db.whatsappConfig.communityGroups.filter(g => g.id !== groupId);
-        saveDatabase(db);
-        logAuditAction(user, 'COMMUNITY_GROUP_DELETED', `Deleted WhatsApp Community group ID: ${groupId}`);
+        await saveDatabase(db);
+        await logAuditAction(user, 'COMMUNITY_GROUP_DELETED', `Deleted WhatsApp Community group ID: ${groupId}`);
       }
       return NextResponse.json({ success: true, config: db.whatsappConfig });
     }
@@ -134,8 +144,8 @@ export async function POST(req: Request) {
       }
       if (webhookVerifyToken !== undefined) db.whatsappConfig.webhookVerifyToken = webhookVerifyToken;
 
-      saveDatabase(db);
-      logAuditAction(user, 'CLOUD_API_CONFIG_UPDATED', `Updated WhatsApp Cloud API credentials`);
+      await saveDatabase(db);
+      await logAuditAction(user, 'CLOUD_API_CONFIG_UPDATED', `Updated WhatsApp Cloud API credentials`);
       return NextResponse.json({ success: true, config: db.whatsappConfig });
     }
 
@@ -143,7 +153,7 @@ export async function POST(req: Request) {
       // Simulate verifying token against Meta Graph API
       db.whatsappConfig.connectionStatus = 'connected';
       db.whatsappConfig.qualityScore = 'GREEN';
-      saveDatabase(db);
+      await saveDatabase(db);
       return NextResponse.json({
         success: true,
         status: 'connected',

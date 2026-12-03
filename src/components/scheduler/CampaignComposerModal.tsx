@@ -83,7 +83,7 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
   settings,
   currentUser
 }) => {
-  const isManager = currentUser?.role === 'manager';
+  const isManager = currentUser?.role === 'manager' || currentUser?.role === 'developer';
   const isDoctor = currentUser?.role === 'doctor';
 
   const [title, setTitle] = useState(initialData?.title || '');

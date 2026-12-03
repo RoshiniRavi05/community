@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { AppState, Member, Campaign, MessageLog, AudienceSegment, SocialMediaPost, CampEvent, DiscountOffer, AutomationError, AntiSpamSettings, WhatsAppConfig, WhatsAppCommunityGroup, AuditLog, CareAlarm } from './types';
+import { isSupabaseStoreAvailable, loadStateFromSupabase, saveStateToSupabase, insertAuditLogSupabase } from './supabase-store';
 
 const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY);
 const DATA_DIR = IS_SERVERLESS ? path.join('/tmp', '.data') : path.join(process.cwd(), '.data');
@@ -1269,6 +1270,7 @@ const INITIAL_CARE_ALARMS: CareAlarm[] = [
 ];
 
 let memoryState: AppState | null = null;
+let supabaseSchemaReady = true;
 
 function ensureDataDirectory() {
   try {
@@ -1280,10 +1282,35 @@ function ensureDataDirectory() {
   }
 }
 
-export function getDatabase(): AppState {
+export function createInitialSeedState(): AppState {
+  return {
+    members: INITIAL_MEMBERS,
+    campaigns: INITIAL_CAMPAIGNS,
+    messageLogs: INITIAL_LOGS,
+    segments: INITIAL_SEGMENTS,
+    socialPosts: INITIAL_SOCIAL_POSTS,
+    camps: INITIAL_CAMPS,
+    discounts: INITIAL_DISCOUNTS,
+    errors: INITIAL_ERRORS,
+    antiSpamSettings: INITIAL_SETTINGS,
+    whatsappConfig: INITIAL_WHATSAPP,
+    auditLogs: INITIAL_AUDIT_LOGS,
+    careAlarms: INITIAL_CARE_ALARMS,
+    communityEvents: [],
+    messageReceipts: []
+  };
+}
+
+function getLocalDatabase(): AppState {
   if (memoryState) {
     if (!memoryState.careAlarms) {
       memoryState.careAlarms = INITIAL_CARE_ALARMS;
+    }
+    if (!memoryState.communityEvents) {
+      memoryState.communityEvents = [];
+    }
+    if (!memoryState.messageReceipts) {
+      memoryState.messageReceipts = [];
     }
     if (!memoryState.whatsappConfig.communityGroups || memoryState.whatsappConfig.communityGroups.length === 0) {
       memoryState.whatsappConfig.communityGroups = INITIAL_COMMUNITY_GROUPS;
@@ -1328,6 +1355,12 @@ export function getDatabase(): AppState {
         memoryState.careAlarms = INITIAL_CARE_ALARMS;
         shouldSave = true;
       }
+      if (!memoryState.communityEvents) {
+        memoryState.communityEvents = [];
+      }
+      if (!memoryState.messageReceipts) {
+        memoryState.messageReceipts = [];
+      }
       if (!memoryState.whatsappConfig.communityGroups || memoryState.whatsappConfig.communityGroups.length === 0) {
         memoryState.whatsappConfig.communityGroups = INITIAL_COMMUNITY_GROUPS;
         if (!memoryState.whatsappConfig.mainInviteLink) {
@@ -1339,7 +1372,7 @@ export function getDatabase(): AppState {
         shouldSave = true;
       }
       if (shouldSave) {
-        saveDatabase(memoryState);
+        saveLocalDatabase(memoryState);
       }
       return memoryState;
     }
@@ -1347,28 +1380,13 @@ export function getDatabase(): AppState {
     console.warn('Error reading db.json, falling back to initial data:', err);
   }
 
-  // Initial seed
-  const initialState: AppState = {
-    members: INITIAL_MEMBERS,
-    campaigns: INITIAL_CAMPAIGNS,
-    messageLogs: INITIAL_LOGS,
-    segments: INITIAL_SEGMENTS,
-    socialPosts: INITIAL_SOCIAL_POSTS,
-    camps: INITIAL_CAMPS,
-    discounts: INITIAL_DISCOUNTS,
-    errors: INITIAL_ERRORS,
-    antiSpamSettings: INITIAL_SETTINGS,
-    whatsappConfig: INITIAL_WHATSAPP,
-    auditLogs: INITIAL_AUDIT_LOGS,
-    careAlarms: INITIAL_CARE_ALARMS
-  };
-
-  saveDatabase(initialState);
+  const initialState = createInitialSeedState();
+  saveLocalDatabase(initialState);
   memoryState = initialState;
   return memoryState;
 }
 
-export function saveDatabase(state: AppState): void {
+function saveLocalDatabase(state: AppState): void {
   memoryState = state;
   try {
     ensureDataDirectory();
@@ -1378,8 +1396,41 @@ export function saveDatabase(state: AppState): void {
   }
 }
 
-export function logAuditAction(adminUser: string, action: string, details: string) {
-  const db = getDatabase();
+export function getActiveStorageMode(): 'supabase' | 'local_json' {
+  return isSupabaseStoreAvailable() && supabaseSchemaReady ? 'supabase' : 'local_json';
+}
+
+export async function getDatabase(): Promise<AppState> {
+  if (isSupabaseStoreAvailable() && supabaseSchemaReady) {
+    try {
+      return await loadStateFromSupabase(createInitialSeedState);
+    } catch (err) {
+      console.warn('[Storage] Supabase load failed (ensure supabase_schema.sql has been executed). Falling back to local JSON:', err);
+      supabaseSchemaReady = false;
+    }
+  }
+  return getLocalDatabase();
+}
+
+export async function saveDatabase(state: AppState): Promise<void> {
+  if (isSupabaseStoreAvailable() && supabaseSchemaReady) {
+    try {
+      await saveStateToSupabase(state);
+      return;
+    } catch (err) {
+      console.warn('[Storage] Supabase save failed. Falling back to local JSON:', err);
+      supabaseSchemaReady = false;
+    }
+  }
+  saveLocalDatabase(state);
+}
+
+export async function logAuditAction(
+  adminUser: string,
+  action: string,
+  details: string,
+  targetState?: AppState
+): Promise<void> {
   const newLog: AuditLog = {
     id: `aud_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
     timestamp: new Date().toISOString(),
@@ -1387,9 +1438,29 @@ export function logAuditAction(adminUser: string, action: string, details: strin
     action,
     details
   };
-  db.auditLogs.unshift(newLog);
-  if (db.auditLogs.length > 200) {
-    db.auditLogs = db.auditLogs.slice(0, 200);
+
+  if (targetState) {
+    targetState.auditLogs.unshift(newLog);
+    if (targetState.auditLogs.length > 200) {
+      targetState.auditLogs = targetState.auditLogs.slice(0, 200);
+    }
   }
-  saveDatabase(db);
+
+  if (isSupabaseStoreAvailable() && supabaseSchemaReady) {
+    try {
+      await insertAuditLogSupabase(newLog);
+      return;
+    } catch (err) {
+      console.warn('[Storage] Supabase audit insert failed:', err);
+    }
+  }
+
+  const db = targetState || getLocalDatabase();
+  if (!targetState) {
+    db.auditLogs.unshift(newLog);
+    if (db.auditLogs.length > 200) {
+      db.auditLogs = db.auditLogs.slice(0, 200);
+    }
+  }
+  saveLocalDatabase(db);
 }

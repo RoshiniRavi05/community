@@ -1,17 +1,22 @@
 import { NextResponse } from 'next/server';
 import { getDatabase, saveDatabase, logAuditAction } from '@/lib/db/storage';
+import { requireSessionUser } from '@/lib/auth/session';
 import { SocialMediaPost } from '@/lib/db/types';
 
 export async function GET() {
-  const db = getDatabase();
+  const db = await getDatabase();
   return NextResponse.json(db.socialPosts);
 }
 
 export async function POST(req: Request) {
   try {
+    const auth = await requireSessionUser(req);
+    if ('response' in auth) return auth.response;
+
     const body = await req.json();
-    const { action, post, postId, user = 'Admin' } = body;
-    const db = getDatabase();
+    const { action, post, postId } = body;
+    const user = `${auth.user.name} (${auth.user.role})`;
+    const db = await getDatabase();
 
     if (action === 'CREATE') {
       const newPost: SocialMediaPost = {
@@ -20,14 +25,14 @@ export async function POST(req: Request) {
         dateAdded: new Date().toISOString()
       };
       db.socialPosts.unshift(newPost);
-      logAuditAction(user, 'SOCIAL_POST_ADDED', `Added ${newPost.platform} post: "${newPost.title}"`);
-      saveDatabase(db);
+      await logAuditAction(user, 'SOCIAL_POST_ADDED', `Added ${newPost.platform} post: "${newPost.title}"`);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, post: newPost });
     }
 
     if (action === 'DELETE') {
       db.socialPosts = db.socialPosts.filter(p => p.id !== postId);
-      saveDatabase(db);
+      await saveDatabase(db);
       return NextResponse.json({ success: true });
     }
 

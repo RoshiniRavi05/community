@@ -1,17 +1,22 @@
 import { NextResponse } from 'next/server';
 import { getDatabase, saveDatabase, logAuditAction } from '@/lib/db/storage';
+import { requireSessionUser } from '@/lib/auth/session';
 import { DiscountOffer } from '@/lib/db/types';
 
 export async function GET() {
-  const db = getDatabase();
+  const db = await getDatabase();
   return NextResponse.json(db.discounts);
 }
 
 export async function POST(req: Request) {
   try {
+    const auth = await requireSessionUser(req);
+    if ('response' in auth) return auth.response;
+
     const body = await req.json();
-    const { action, discount, discountId, user = 'Admin' } = body;
-    const db = getDatabase();
+    const { action, discount, discountId } = body;
+    const user = `${auth.user.name} (${auth.user.role})`;
+    const db = await getDatabase();
 
     if (action === 'CREATE') {
       const newDiscount: DiscountOffer = {
@@ -22,14 +27,14 @@ export async function POST(req: Request) {
         status: 'active'
       };
       db.discounts.unshift(newDiscount);
-      logAuditAction(user, 'DISCOUNT_CREATED', `Created discount promo code: "${newDiscount.code}"`);
-      saveDatabase(db);
+      await logAuditAction(user, 'DISCOUNT_CREATED', `Created discount promo code: "${newDiscount.code}"`);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, discount: newDiscount });
     }
 
     if (action === 'DELETE') {
       db.discounts = db.discounts.filter(d => d.id !== discountId);
-      saveDatabase(db);
+      await saveDatabase(db);
       return NextResponse.json({ success: true });
     }
 

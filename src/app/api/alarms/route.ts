@@ -1,17 +1,22 @@
 import { NextResponse } from 'next/server';
 import { getDatabase, saveDatabase, logAuditAction } from '@/lib/db/storage';
+import { requireSessionUser } from '@/lib/auth/session';
 import { CareAlarm, MessageLog } from '@/lib/db/types';
 
 export async function GET() {
-  const db = getDatabase();
+  const db = await getDatabase();
   return NextResponse.json(db.careAlarms || []);
 }
 
 export async function POST(req: Request) {
   try {
+    const auth = await requireSessionUser(req);
+    if ('response' in auth) return auth.response;
+
     const body = await req.json();
-    const { action, alarmId, alarmData, user = 'Admin' } = body;
-    const db = getDatabase();
+    const { action, alarmId, alarmData } = body;
+    const user = `${auth.user.name} (${auth.user.role})`;
+    const db = await getDatabase();
     if (!db.careAlarms) db.careAlarms = [];
 
     // 1. Toggle Alarm ON / OFF like an alarm clock
@@ -22,13 +27,13 @@ export async function POST(req: Request) {
       target.isActive = !target.isActive;
       target.updatedAt = new Date().toISOString();
 
-      logAuditAction(
+      await logAuditAction(
         user,
         'ALARM_TOGGLED',
         `Care Alarm "${target.title}" (${target.time}) turned ${target.isActive ? 'ON (Active daily)' : 'OFF (Silenced)'}`
       );
 
-      saveDatabase(db);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, alarm: target });
     }
 
@@ -53,8 +58,8 @@ export async function POST(req: Request) {
       };
 
       db.careAlarms.push(newAlarm);
-      logAuditAction(user, 'ALARM_CREATED', `Created ${newAlarm.time} care alarm: "${newAlarm.title}" for age ${newAlarm.targetAgeMin}+`);
-      saveDatabase(db);
+      await logAuditAction(user, 'ALARM_CREATED', `Created ${newAlarm.time} care alarm: "${newAlarm.title}" for age ${newAlarm.targetAgeMin}+`);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, alarm: newAlarm });
     }
 
@@ -70,8 +75,8 @@ export async function POST(req: Request) {
         updatedAt: new Date().toISOString()
       };
 
-      logAuditAction(user, 'ALARM_UPDATED', `Updated care alarm settings: "${db.careAlarms[index].title}"`);
-      saveDatabase(db);
+      await logAuditAction(user, 'ALARM_UPDATED', `Updated care alarm settings: "${db.careAlarms[index].title}"`);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, alarm: db.careAlarms[index] });
     }
 
@@ -79,8 +84,8 @@ export async function POST(req: Request) {
     if (action === 'DELETE_ALARM') {
       const target = db.careAlarms.find(a => a.id === alarmId);
       db.careAlarms = db.careAlarms.filter(a => a.id !== alarmId);
-      logAuditAction(user, 'ALARM_DELETED', `Removed care alarm "${target?.title || alarmId}"`);
-      saveDatabase(db);
+      await logAuditAction(user, 'ALARM_DELETED', `Removed care alarm "${target?.title || alarmId}"`);
+      await saveDatabase(db);
       return NextResponse.json({ success: true });
     }
 
@@ -126,13 +131,13 @@ export async function POST(req: Request) {
       target.lastTriggeredAt = timestamp;
       target.updatedAt = timestamp;
 
-      logAuditAction(
+      await logAuditAction(
         user,
         'ALARM_TRIGGERED_MANUAL',
         `Rung care alarm "${target.title}" — Dispatched to ${matchingElderly.length} elderly members (Age ${target.targetAgeMin}+)`
       );
 
-      saveDatabase(db);
+      await saveDatabase(db);
       return NextResponse.json({ 
         success: true, 
         deliveredCount: matchingElderly.length,

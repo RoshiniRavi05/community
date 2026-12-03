@@ -32,16 +32,36 @@ export default function Home() {
   const [authChecked, setAuthChecked] = useState(false);
 
   useEffect(() => {
-    try {
-      const savedUser = localStorage.getItem('dwaragasai_user');
-      if (savedUser) {
-        setCurrentUser(JSON.parse(savedUser));
+    let mounted = true;
+    const verifySession = async () => {
+      try {
+        const res = await fetch('/api/auth', { cache: 'no-store' });
+        if (res.ok) {
+          const json = await res.json();
+          if (mounted) {
+            if (json.authenticated && json.currentUser) {
+              setCurrentUser(json.currentUser);
+              try {
+                localStorage.setItem('dwaragasai_user', JSON.stringify(json.currentUser));
+              } catch {}
+            } else {
+              setCurrentUser(null);
+              try {
+                localStorage.removeItem('dwaragasai_user');
+              } catch {}
+            }
+          }
+        }
+      } catch (e) {
+        console.error('Failed to verify session:', e);
+      } finally {
+        if (mounted) setAuthChecked(true);
       }
-    } catch (e) {
-      console.error('Failed to parse saved user:', e);
-    } finally {
-      setAuthChecked(true);
-    }
+    };
+    verifySession();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   const handleLoginSuccess = (user: AuthUser) => {
@@ -52,32 +72,27 @@ export default function Home() {
     showToast(`Welcome, ${user.name}! Logged in as ${user.role.toUpperCase()}.`);
   };
 
-  const handleSwitchRole = () => {
-    const nextUser: AuthUser = currentUser?.role === 'doctor'
-      ? {
-          id: 'user_manager',
-          username: 'manager@dwargasai.in',
-          email: 'manager@dwargasai.in',
-          name: 'Operations Manager',
-          role: 'manager',
-          title: 'Community Operations (Dispatcher)',
-          avatar: 'OM'
-        }
-      : {
-          id: 'user_doctor',
-          username: 'doctor@dwargasai.in',
-          email: 'doctor@dwargasai.in',
-          name: 'Dr. Dwaraga Sai',
-          role: 'doctor',
-          title: 'Chief Medical Officer (Approver)',
-          avatar: 'DS'
-        };
-
-    setCurrentUser(nextUser);
+  const handleSwitchRole = async () => {
+    const nextRole = currentUser?.role === 'doctor' ? 'developer' : 'doctor';
     try {
-      localStorage.setItem('dwaragasai_user', JSON.stringify(nextUser));
-    } catch {}
-    showToast(`Active role switched to: ${nextUser.name} (${nextUser.role.toUpperCase()})`);
+      const res = await fetch('/api/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'SWITCH_ROLE', role: nextRole })
+      });
+      const json = await res.json();
+      if (!res.ok || !json.user) {
+        showToast(json.error || 'Role switch not allowed; please sign in.');
+        return;
+      }
+      setCurrentUser(json.user);
+      try {
+        localStorage.setItem('dwaragasai_user', JSON.stringify(json.user));
+      } catch {}
+      showToast(`Active role switched to: ${json.user.name} (${json.user.role.toUpperCase()})`);
+    } catch (err: unknown) {
+      showToast(`Failed to switch role: ${err instanceof Error ? err.message : 'Network error'}`);
+    }
   };
 
   const handleLogout = () => {
@@ -217,7 +232,7 @@ export default function Home() {
       throw new Error(err.error || 'Failed to schedule campaign');
     }
     showToast(
-      currentUser?.role === 'manager'
+      currentUser?.role !== 'doctor'
         ? `Broadcast "${campaignData.title}" submitted for Doctor review.`
         : `Broadcast "${campaignData.title}" scheduled with Doctor pre-approval.`
     );
@@ -636,6 +651,11 @@ export default function Home() {
                         <Stethoscope className="w-3.5 h-3.5 text-[var(--kpi-icon-color)]" />
                         <span>Doctor (Approver)</span>
                       </>
+                    ) : currentUser.role === 'developer' ? (
+                      <>
+                        <ClipboardCheck className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                        <span>Developer (Scheduler)</span>
+                      </>
                     ) : (
                       <>
                         <ClipboardCheck className="w-3.5 h-3.5 text-[var(--kpi-icon-color)]" />
@@ -646,11 +666,11 @@ export default function Home() {
 
                   <button
                     onClick={handleSwitchRole}
-                    title={`Switch role to ${currentUser.role === 'doctor' ? 'Manager (manager@dwargasai.in)' : 'Doctor (doctor@dwargasai.in)'}`}
+                    title={`Switch role to ${currentUser.role === 'doctor' ? 'Developer (developer@dwargasai.in)' : 'Doctor (doctor@dwargasai.in)'}`}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--border-card)] bg-[var(--bg-card)] text-[12px] font-medium text-[var(--text-main)] hover:bg-[var(--bg-muted)] transition shadow-xs"
                   >
                     <ArrowLeftRight className="w-3.5 h-3.5 text-[var(--kpi-icon-color)]" />
-                    <span className="hidden sm:inline">Switch to {currentUser.role === 'doctor' ? 'Manager' : 'Doctor'}</span>
+                    <span className="hidden sm:inline">Switch to {currentUser.role === 'doctor' ? 'Developer' : 'Doctor'}</span>
                   </button>
                 </div>
               )}

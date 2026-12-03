@@ -1,9 +1,10 @@
 import { NextResponse } from 'next/server';
 import { getDatabase, saveDatabase, logAuditAction } from '@/lib/db/storage';
+import { requireSessionUser } from '@/lib/auth/session';
 import { Member } from '@/lib/db/types';
 
 export async function GET(req: Request) {
-  const db = getDatabase();
+  const db = await getDatabase();
   const url = new URL(req.url);
   const search = url.searchParams.get('q')?.toLowerCase() || '';
   const gender = url.searchParams.get('gender');
@@ -46,9 +47,13 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    const auth = await requireSessionUser(req);
+    if ('response' in auth) return auth.response;
+
     const body = await req.json();
-    const { action, member, members, user = 'Admin' } = body;
-    const db = getDatabase();
+    const { action, member, members } = body;
+    const user = `${auth.user.name} (${auth.user.role})`;
+    const db = await getDatabase();
 
     if (action === 'CREATE') {
       // Check duplicate phone
@@ -67,8 +72,8 @@ export async function POST(req: Request) {
       };
 
       db.members.unshift(newMember);
-      logAuditAction(user, 'MEMBER_ADDED', `Added new community member: ${newMember.name} (${newMember.phone}) [Status: ${newMember.membershipStatus}]`);
-      saveDatabase(db);
+      await logAuditAction(user, 'MEMBER_ADDED', `Added new community member: ${newMember.name} (${newMember.phone}) [Status: ${newMember.membershipStatus}]`);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, member: newMember });
     }
 
@@ -78,8 +83,8 @@ export async function POST(req: Request) {
       if (idx === -1) return NextResponse.json({ error: 'Member not found' }, { status: 404 });
       const removed = db.members[idx];
       db.members.splice(idx, 1);
-      logAuditAction(user, 'MEMBER_REMOVED', `Removed member from database: ${removed.name} (${removed.phone}). Note: Manual removal in WhatsApp Community required.`);
-      saveDatabase(db);
+      await logAuditAction(user, 'MEMBER_REMOVED', `Removed member from database: ${removed.name} (${removed.phone}). Note: Manual removal in WhatsApp Community required.`);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, removedId: memberId });
     }
 
@@ -93,8 +98,8 @@ export async function POST(req: Request) {
       }
 
       db.members[idx] = { ...db.members[idx], ...member };
-      logAuditAction(user, 'MEMBER_UPDATED', `Updated member: ${member.name} (${member.phone})`);
-      saveDatabase(db);
+      await logAuditAction(user, 'MEMBER_UPDATED', `Updated member: ${member.name} (${member.phone})`);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, member: db.members[idx] });
     }
 
@@ -135,8 +140,8 @@ export async function POST(req: Request) {
         added++;
       }
 
-      logAuditAction(user, 'CSV_IMPORT', `Imported ${added} community members from CSV (${duplicates} skipped duplicates).`);
-      saveDatabase(db);
+      await logAuditAction(user, 'CSV_IMPORT', `Imported ${added} community members from CSV (${duplicates} skipped duplicates).`);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, added, duplicates });
     }
 

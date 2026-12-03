@@ -66,7 +66,7 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
   const [isDeleting, setIsDeleting] = useState(false);
 
   const isDoctor = currentUser?.role === 'doctor';
-  const isManager = currentUser?.role === 'manager';
+  const isManager = currentUser?.role === 'manager' || currentUser?.role === 'developer';
 
   // Filtered campaigns for table view
   const filteredCampaigns = useMemo(() => {

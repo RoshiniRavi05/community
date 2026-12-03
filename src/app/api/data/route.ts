@@ -1,32 +1,39 @@
 import { NextResponse } from 'next/server';
-import { getDatabase, saveDatabase, logAuditAction } from '@/lib/db/storage';
+import { getDatabase, saveDatabase, logAuditAction, getActiveStorageMode } from '@/lib/db/storage';
+import { requireSessionUser } from '@/lib/auth/session';
 
 export async function GET() {
-  const db = getDatabase();
-  return NextResponse.json(db);
+  const db = await getDatabase();
+  return NextResponse.json(db, {
+    headers: { 'X-Storage-Backend': getActiveStorageMode() }
+  });
 }
 
 export async function POST(req: Request) {
   try {
+    const auth = await requireSessionUser(req);
+    if ('response' in auth) return auth.response;
+
     const body = await req.json();
-    const { action, payload, user = 'Admin' } = body;
-    const db = getDatabase();
+    const { action, payload } = body;
+    const user = `${auth.user.name} (${auth.user.role})`;
+    const db = await getDatabase();
 
     if (action === 'TOGGLE_EMERGENCY_PAUSE') {
       db.antiSpamSettings.emergencyPauseActive = !db.antiSpamSettings.emergencyPauseActive;
-      logAuditAction(
+      await logAuditAction(
         user,
         db.antiSpamSettings.emergencyPauseActive ? 'EMERGENCY_PAUSE_ACTIVATED' : 'EMERGENCY_PAUSE_DEACTIVATED',
         `Kill-switch set to ${db.antiSpamSettings.emergencyPauseActive}`
       );
-      saveDatabase(db);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, emergencyPauseActive: db.antiSpamSettings.emergencyPauseActive });
     }
 
     if (action === 'UPDATE_SETTINGS') {
       db.antiSpamSettings = { ...db.antiSpamSettings, ...payload };
-      logAuditAction(user, 'SETTINGS_UPDATED', 'Updated anti-spam and frequency control parameters');
-      saveDatabase(db);
+      await logAuditAction(user, 'SETTINGS_UPDATED', 'Updated anti-spam and frequency control parameters');
+      await saveDatabase(db);
       return NextResponse.json({ success: true, settings: db.antiSpamSettings });
     }
 
@@ -40,8 +47,8 @@ export async function POST(req: Request) {
         demoCampaign.approvedBy = undefined;
         demoCampaign.approvedAt = undefined;
       }
-      logAuditAction(user, 'DEMO_DATA_RESET', 'Reset demo campaigns to initial approval test state');
-      saveDatabase(db);
+      await logAuditAction(user, 'DEMO_DATA_RESET', 'Reset demo campaigns to initial approval test state');
+      await saveDatabase(db);
       return NextResponse.json({ success: true, message: 'Demo data refreshed' });
     }
 
@@ -49,7 +56,7 @@ export async function POST(req: Request) {
       const err = db.errors.find(e => e.id === payload.errorId);
       if (err) {
         err.resolved = true;
-        saveDatabase(db);
+        await saveDatabase(db);
       }
       return NextResponse.json({ success: true });
     }

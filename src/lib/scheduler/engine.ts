@@ -12,7 +12,7 @@ export interface SchedulerRunResult {
 }
 
 export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
-  const db = getDatabase();
+  const db = await getDatabase();
   const now = new Date();
   const result: SchedulerRunResult = {
     processedCampaigns: 0,
@@ -29,9 +29,9 @@ export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
   }
 
   // Find campaigns ready for processing:
-  // scheduled campaigns whose scheduledAt is past or within 1 minute of now
+  // STRICT GUARD: scheduled AND explicitly approved by Doctor, with scheduledAt <= now
   const dueCampaigns = db.campaigns.filter(c => {
-    if (c.status !== 'scheduled') return false;
+    if (c.status !== 'scheduled' || !c.isDoctorApproved) return false;
     const scheduledTime = new Date(c.scheduledAt).getTime();
     return scheduledTime <= now.getTime();
   });
@@ -39,7 +39,7 @@ export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
   for (const campaign of dueCampaigns) {
     result.processedCampaigns++;
     campaign.status = 'processing';
-    saveDatabase(db);
+    await saveDatabase(db);
 
     // Target members
     let recipients = db.members;
@@ -186,9 +186,9 @@ export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
     );
   }
 
-  saveDatabase(db);
+  await saveDatabase(db);
   if (result.processedCampaigns > 0) {
-    logAuditAction('Background Scheduler', 'DISPATCH_COMPLETED', `Processed ${result.processedCampaigns} campaigns: ${result.totalMessagesSent} delivered.`);
+    await logAuditAction('Background Scheduler', 'DISPATCH_COMPLETED', `Processed ${result.processedCampaigns} campaigns: ${result.totalMessagesSent} delivered.`);
   }
 
   return result;

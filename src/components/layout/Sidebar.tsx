@@ -270,7 +270,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   className="w-full text-left px-2 py-1.5 rounded hover:bg-white/10 text-white flex items-center gap-2 transition"
                 >
                   <ArrowLeftRight className="w-3.5 h-3.5 text-[#A8B78C]" />
-                  <span>Switch to {isDoctor ? 'Manager' : 'Doctor'}</span>
+                  <span>Switch to {isDoctor ? 'Developer' : 'Doctor'}</span>
                 </button>
               )}
               {onLogout && (
@@ -308,6 +308,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 <div className="text-[10px] text-[#A0A89A] leading-tight mt-0.5 truncate flex items-center gap-1">
                   {isDoctor ? (
                     <span className="text-[#A5B58A] font-medium">Doctor (Approver)</span>
+                  ) : currentUser?.role === 'developer' ? (
+                    <span className="text-[#A5ADA1] font-medium">Developer (Scheduler)</span>
                   ) : (
                     <span className="text-[#A5ADA1] font-medium">Manager (Dispatcher)</span>
                   )}

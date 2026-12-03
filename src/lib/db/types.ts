@@ -98,6 +98,8 @@ export interface Campaign {
   cadenceEndDate?: string;
   parentCampaignId?: string;
   seriesIndex?: number;
+  whatsappMessageId?: string;
+  targetGroupJid?: string;
 }
 
 export type MessageDeliveryStatus = 
@@ -241,6 +243,7 @@ export interface WhatsAppCommunityGroup {
   name: string;
   description?: string;
   inviteLink: string; // e.g. "https://chat.whatsapp.com/G..."
+  groupJid?: string; // e.g. "12036304...@g.us"
   category: 'announcement' | 'senior_care' | 'camps_tiruppur' | 'tech_youth' | 'general';
   targetAudience?: string;
   memberCount?: number;
@@ -262,6 +265,8 @@ export interface WhatsAppConfig {
   mainInviteLink?: string;
   communityGroups?: WhatsAppCommunityGroup[];
   defaultDispatchMethod?: 'whatsapp_web' | 'direct_chat' | 'cloud_api';
+  targetGroupJid?: string;
+  workerStatus?: 'connected' | 'qr_ready' | 'disconnected';
 }
 
 export interface AuditLog {
@@ -294,6 +299,25 @@ export interface CareAlarm {
   updatedAt: string;
 }
 
+export interface CommunityEvent {
+  id: string;
+  memberPhone: string;
+  memberName?: string;
+  groupJid: string;
+  eventType: 'joined' | 'left';
+  source?: 'baileys_worker' | 'manual' | 'webhook';
+  timestamp: string;
+}
+
+export interface MessageReceipt {
+  id: string;
+  campaignId?: string;
+  whatsappMessageId: string;
+  participantPhone: string;
+  status: 'delivered' | 'read';
+  timestamp: string;
+}
+
 export interface AppState {
   members: Member[];
   campaigns: Campaign[];
@@ -307,9 +331,11 @@ export interface AppState {
   whatsappConfig: WhatsAppConfig;
   auditLogs: AuditLog[];
   careAlarms?: CareAlarm[];
+  communityEvents?: CommunityEvent[];
+  messageReceipts?: MessageReceipt[];
 }
 
-export type UserRole = 'doctor' | 'manager';
+export type UserRole = 'doctor' | 'manager' | 'developer';
 
 export interface AuthUser {
   id: string;

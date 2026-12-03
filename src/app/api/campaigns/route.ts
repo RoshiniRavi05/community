@@ -1,20 +1,26 @@
 import { NextResponse } from 'next/server';
 import { getDatabase, saveDatabase, logAuditAction } from '@/lib/db/storage';
+import { requireSessionUser } from '@/lib/auth/session';
 import { Campaign } from '@/lib/db/types';
 
 export async function GET() {
-  const db = getDatabase();
+  const db = await getDatabase();
   return NextResponse.json(db.campaigns);
 }
 
 export async function POST(req: Request) {
   try {
+    const auth = await requireSessionUser(req);
+    if ('response' in auth) return auth.response;
+
+    const sessionUser = auth.user;
     const body = await req.json();
-    const { action, campaign, campaignId, user = 'Admin', userRole = 'manager' } = body;
-    const db = getDatabase();
+    const { action, campaign, campaignId } = body;
+    const actorName = `${sessionUser.name} (${sessionUser.role})`;
+    const isDoctor = sessionUser.role === 'doctor';
+    const db = await getDatabase();
 
     if (action === 'CREATE') {
-      const isDoctor = userRole === 'doctor' || (user && user.toLowerCase().includes('doctor'));
       const cadence = campaign.cadence || 'none';
       let intervalDays = 1;
       if (cadence === 'daily') intervalDays = 1;
@@ -73,12 +79,12 @@ export async function POST(req: Request) {
         createdCampaigns.push(newCampaign);
       }
 
-      logAuditAction(
-        user, 
+      await logAuditAction(
+        actorName,
         'CAMPAIGN_CREATED', 
         `Created campaign: "${campaign.title}" (${cadence !== 'none' ? `Cadence: ${cadence}, ${occurrences} occurrences scheduled` : 'Single broadcast'}). Status: ${initialStatus}. Doctor approval required: ${requiresApproval}`
       );
-      saveDatabase(db);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, campaign: createdCampaigns[0], allCreated: createdCampaigns });
     }
 
@@ -91,13 +97,14 @@ export async function POST(req: Request) {
       db.campaigns.forEach(c => {
         if ((c.parentCampaignId === seriesRootId || c.id === seriesRootId) && c.status === 'scheduled') {
           c.status = 'cancelled';
+          c.isDoctorApproved = false;
           c.updatedAt = new Date().toISOString();
           cancelledCount++;
         }
       });
 
-      logAuditAction(user, 'SERIES_CANCELLED', `Cancelled ${cancelledCount} occurrences in cadence series "${target.title}"`);
-      saveDatabase(db);
+      await logAuditAction(actorName, 'SERIES_CANCELLED', `Cancelled ${cancelledCount} occurrences in cadence series "${target.title}"`);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, cancelledCount });
     }
 
@@ -105,8 +112,8 @@ export async function POST(req: Request) {
       const target = db.campaigns.find(c => c.id === campaignId);
       if (!target) return NextResponse.json({ error: 'Campaign not found' }, { status: 404 });
 
-      // Only Doctor role can approve campaigns
-      if (userRole === 'manager') {
+      // Only Doctor role can approve campaigns (enforced from verified JWT session)
+      if (!isDoctor) {
         return NextResponse.json(
           { error: 'Permission Denied: Only Dr. Dwaraga Sai (doctor@dwargasai.in) has authority to approve broadcasts.' },
           { status: 403 }
@@ -115,16 +122,16 @@ export async function POST(req: Request) {
 
       target.status = 'scheduled';
       target.isDoctorApproved = true;
-      target.approvedBy = 'Dr. Dwaraga Sai (doctor@dwargasai.in)';
+      target.approvedBy = `${sessionUser.name} (${sessionUser.email})`;
       target.approvedAt = new Date().toISOString();
       target.updatedAt = new Date().toISOString();
 
-      logAuditAction(
-        'Dr. Dwaraga Sai (Doctor)',
+      await logAuditAction(
+        actorName,
         'CAMPAIGN_DOCTOR_APPROVED',
-        `Doctor approved broadcast message: "${target.title}". Manager can now dispatch.`
+        `Doctor approved broadcast message: "${target.title}". Ready for scheduled/manual dispatch.`
       );
-      saveDatabase(db);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, campaign: target });
     }
 
@@ -133,13 +140,14 @@ export async function POST(req: Request) {
       db.campaigns.forEach(c => {
         if (c.status === 'scheduled' || c.status === 'pending_approval') {
           c.status = 'cancelled';
+          c.isDoctorApproved = false;
           c.updatedAt = new Date().toISOString();
           cancelledCount++;
         }
       });
       db.antiSpamSettings.emergencyPauseActive = true;
-      logAuditAction(user, 'EMERGENCY_STOP_ALL_SCHEDULED', `Emergency stop cancelled ${cancelledCount} scheduled campaigns and paused dispatch`);
-      saveDatabase(db);
+      await logAuditAction(actorName, 'EMERGENCY_STOP_ALL_SCHEDULED', `Emergency stop cancelled ${cancelledCount} scheduled campaigns and paused dispatch`);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, cancelledCount });
     }
 
@@ -148,10 +156,11 @@ export async function POST(req: Request) {
       if (!target) return NextResponse.json({ error: 'Campaign not found' }, { status: 404 });
 
       target.status = 'cancelled';
+      target.isDoctorApproved = false;
       target.updatedAt = new Date().toISOString();
 
-      logAuditAction(user, 'CAMPAIGN_CANCELLED', `Cancelled scheduled campaign: "${target.title}"`);
-      saveDatabase(db);
+      await logAuditAction(actorName, 'CAMPAIGN_CANCELLED', `Cancelled scheduled campaign: "${target.title}"`);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, campaign: target });
     }
 
@@ -165,7 +174,7 @@ export async function POST(req: Request) {
         id: `camp_${Date.now()}`,
         title: `${original.title} (Copy)`,
         scheduledAt: nextWeekDate,
-        status: 'draft',
+        status: 'pending_approval',
         isDoctorApproved: false,
         requiresApproval: true,
         sentCount: 0,
@@ -178,8 +187,8 @@ export async function POST(req: Request) {
       };
 
       db.campaigns.unshift(duplicate);
-      logAuditAction(user, 'CAMPAIGN_DUPLICATED', `Duplicated campaign "${original.title}"`);
-      saveDatabase(db);
+      await logAuditAction(actorName, 'CAMPAIGN_DUPLICATED', `Duplicated campaign "${original.title}"`);
+      await saveDatabase(db);
       return NextResponse.json({ success: true, campaign: duplicate });
     }
 
@@ -188,7 +197,7 @@ export async function POST(req: Request) {
       if (!target) return NextResponse.json({ error: 'Campaign not found' }, { status: 404 });
 
       // STRICT ROLE-BASED CHECK:
-      // Doctor must have approved this campaign before Manager can dispatch!
+      // Doctor must have approved this campaign before dispatch!
       if (!target.isDoctorApproved) {
         return NextResponse.json(
           {
@@ -202,15 +211,15 @@ export async function POST(req: Request) {
       target.scheduledAt = new Date().toISOString();
       target.status = 'scheduled';
       target.requiresApproval = false;
-      saveDatabase(db);
+      await saveDatabase(db);
 
       const { runSchedulerExecution } = await import('@/lib/scheduler/engine');
       const execResult = await runSchedulerExecution();
 
-      logAuditAction(
-        user || 'Operations Manager',
+      await logAuditAction(
+        actorName,
         'CAMPAIGN_DISPATCHED_NOW',
-        `Manager dispatched Doctor-approved broadcast: "${target.title}"`
+        `Dispatched Doctor-approved broadcast: "${target.title}"`
       );
 
       return NextResponse.json({ success: true, result: execResult, campaign: target });
