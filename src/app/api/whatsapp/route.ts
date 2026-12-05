@@ -2,14 +2,29 @@ import { NextResponse } from 'next/server';
 import { getDatabase, saveDatabase, logAuditAction } from '@/lib/db/storage';
 import { requireSessionUser } from '@/lib/auth/session';
 import { sendWhatsAppMessage, processInboundWebhook } from '@/lib/whatsapp/api';
+import {
+  fetchWorkerGroups,
+  fetchWorkerStatus,
+  isWorkerConfigured,
+  logoutWorkerSession
+} from '@/lib/whatsapp/worker-client';
 
-export async function GET() {
+export async function GET(req: Request) {
   const db = await getDatabase();
+  const url = new URL(req.url);
+  const includeBridge = url.searchParams.get('bridge') === '1';
+
+  const bridgeStatus = includeBridge ? await fetchWorkerStatus() : undefined;
+
   return NextResponse.json({
     config: {
       ...db.whatsappConfig,
-      apiAccessToken: db.whatsappConfig.apiAccessToken ? '••••••••••••••••' + db.whatsappConfig.apiAccessToken.slice(-4) : ''
-    }
+      apiAccessToken: db.whatsappConfig.apiAccessToken
+        ? '••••••••••••••••' + db.whatsappConfig.apiAccessToken.slice(-4)
+        : ''
+    },
+    workerConfigured: isWorkerConfigured(),
+    bridgeStatus
   });
 }
 
@@ -22,6 +37,67 @@ export async function POST(req: Request) {
     const { action, recipientPhone, messageText, mediaUrl, payload } = body;
     const user = `${auth.user.name} (${auth.user.role})`;
     const db = await getDatabase();
+
+    // ── Baileys Worker Bridge Controls ──
+    if (action === 'BRIDGE_STATUS') {
+      const bridge = await fetchWorkerStatus();
+      if (bridge.configured && db.whatsappConfig.workerStatus !== bridge.status) {
+        db.whatsappConfig.workerStatus = bridge.status;
+        db.whatsappConfig.connectionStatus = bridge.status === 'connected' ? 'connected' : 'disconnected';
+        await saveDatabase(db);
+      }
+      return NextResponse.json({
+        success: true,
+        bridge,
+        targetGroupJid: db.whatsappConfig.targetGroupJid || null
+      });
+    }
+
+    if (action === 'BRIDGE_GROUPS') {
+      if (!isWorkerConfigured()) {
+        return NextResponse.json(
+          { error: 'WORKER_URL is not configured yet in environment variables.' },
+          { status: 400 }
+        );
+      }
+      const groups = await fetchWorkerGroups();
+      return NextResponse.json({ success: true, groups });
+    }
+
+    if (action === 'BRIDGE_SET_TARGET') {
+      const { targetGroupJid, communityName } = body as { targetGroupJid?: string; communityName?: string };
+      if (!targetGroupJid || !targetGroupJid.endsWith('@g.us')) {
+        return NextResponse.json({ error: 'Valid WhatsApp group JID (@g.us) is required.' }, { status: 400 });
+      }
+
+      db.whatsappConfig.targetGroupJid = targetGroupJid;
+      db.whatsappConfig.integrationMode = 'community_group';
+      if (communityName) {
+        db.whatsappConfig.communityName = communityName;
+      }
+
+      const primary = db.whatsappConfig.communityGroups?.find(g => g.isPrimary);
+      if (primary) {
+        primary.groupJid = targetGroupJid;
+        if (communityName) primary.name = communityName;
+      }
+
+      await saveDatabase(db);
+      await logAuditAction(user, 'BRIDGE_TARGET_UPDATED', `Linked target WhatsApp Community JID: ${targetGroupJid}`);
+      return NextResponse.json({ success: true, config: db.whatsappConfig });
+    }
+
+    if (action === 'BRIDGE_LOGOUT') {
+      if (!isWorkerConfigured()) {
+        return NextResponse.json({ error: 'WORKER_URL is not configured.' }, { status: 400 });
+      }
+      const logoutRes = await logoutWorkerSession();
+      db.whatsappConfig.workerStatus = 'disconnected';
+      db.whatsappConfig.connectionStatus = 'disconnected';
+      await saveDatabase(db);
+      await logAuditAction(user, 'BRIDGE_LOGGED_OUT', 'Disconnected clinic WhatsApp session from Baileys worker.');
+      return NextResponse.json({ ...logoutRes, config: db.whatsappConfig });
+    }
 
     if (action === 'SEND_TEST') {
       const res = await sendWhatsAppMessage(
@@ -40,7 +116,6 @@ export async function POST(req: Request) {
     }
 
     if (action === 'SIMULATE_WEBHOOK') {
-      // Handles test incoming webhook (e.g. STOP keyword or delivery receipt)
       let optOutHandled = false;
       let statusHandled = false;
       const optOutEvents: { phone: string; keyword: string }[] = [];
@@ -49,7 +124,6 @@ export async function POST(req: Request) {
         payload,
         (phone, keyword) => {
           optOutHandled = true;
-          // Find member and update to opted_out
           const member = db.members.find(m => m.phone.replace(/\D/g, '') === phone.replace(/\D/g, ''));
           if (member) {
             member.consentStatus = 'opted_out';
@@ -112,6 +186,7 @@ export async function POST(req: Request) {
           name: group.name,
           description: group.description || '',
           inviteLink: group.inviteLink,
+          groupJid: group.groupJid,
           category: group.category || 'general',
           targetAudience: group.targetAudience || 'All Members',
           memberCount: group.memberCount || 0,
@@ -150,7 +225,23 @@ export async function POST(req: Request) {
     }
 
     if (action === 'TEST_CONNECTION') {
-      // Simulate verifying token against Meta Graph API
+      if (isWorkerConfigured()) {
+        const bridge = await fetchWorkerStatus();
+        db.whatsappConfig.workerStatus = bridge.status;
+        db.whatsappConfig.connectionStatus = bridge.status === 'connected' ? 'connected' : 'disconnected';
+        await saveDatabase(db);
+        return NextResponse.json({
+          success: bridge.status === 'connected',
+          status: bridge.status,
+          message:
+            bridge.status === 'connected'
+              ? `Baileys Worker Connected (${bridge.phoneNumber || 'Clinic SIM'})`
+              : bridge.status === 'qr_ready'
+                ? 'Worker is waiting for WhatsApp QR scan.'
+                : bridge.lastError || 'Baileys worker is offline.'
+        });
+      }
+
       db.whatsappConfig.connectionStatus = 'connected';
       db.whatsappConfig.qualityScore = 'GREEN';
       await saveDatabase(db);

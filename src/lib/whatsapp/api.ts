@@ -1,10 +1,46 @@
-import { WhatsAppConfig, Member } from '../db/types';
+import { WhatsAppConfig } from '../db/types';
+import {
+  isWorkerConfigured,
+  sendCommunityViaWorker,
+  sendDirectViaWorker
+} from './worker-client';
 
 export interface WhatsAppSendResult {
   success: boolean;
   messageId?: string;
   error?: string;
+  via?: 'baileys_worker' | 'cloud_api' | 'simulation';
   rawResponse?: Record<string, unknown>;
+}
+
+/**
+ * Posts a Doctor-approved broadcast directly into a WhatsApp Community / Group via Baileys Worker.
+ */
+export async function sendCommunityBroadcast(
+  groupJid: string,
+  messageText: string,
+  mediaUrl?: string,
+  mediaType?: 'image' | 'video' | 'document' | 'none'
+): Promise<WhatsAppSendResult> {
+  if (isWorkerConfigured()) {
+    const res = await sendCommunityViaWorker(groupJid, messageText, mediaUrl, mediaType);
+    return {
+      ...res,
+      via: 'baileys_worker'
+    };
+  }
+
+  const mockMsgId = `wamid.COMM.${Date.now().toString(36).toUpperCase()}`;
+  return {
+    success: true,
+    messageId: mockMsgId,
+    via: 'simulation',
+    rawResponse: {
+      mode: 'community_group_simulation',
+      groupJid,
+      messageId: mockMsgId
+    }
+  };
 }
 
 export async function sendWhatsAppMessage(
@@ -16,7 +52,16 @@ export async function sendWhatsAppMessage(
 ): Promise<WhatsAppSendResult> {
   const cleanPhone = recipientPhone.replace(/\D/g, '');
 
-  // If real WhatsApp Cloud API credentials are provided and valid:
+  // 1. Prefer live Baileys Worker when configured and not explicitly locked to Cloud API
+  if (isWorkerConfigured() && config?.integrationMode !== 'cloud_api') {
+    const workerRes = await sendDirectViaWorker(cleanPhone, messageText, mediaUrl, mediaType);
+    return {
+      ...workerRes,
+      via: 'baileys_worker'
+    };
+  }
+
+  // 2. Real Official WhatsApp Cloud API credentials
   if (
     config?.phoneNumberId &&
     config?.apiAccessToken &&
@@ -24,11 +69,11 @@ export async function sendWhatsAppMessage(
   ) {
     try {
       const url = `https://graph.facebook.com/v20.0/${config.phoneNumberId}/messages`;
-      
-      let payload: Record<string, unknown> = {
+
+      const payload: Record<string, unknown> = {
         messaging_product: 'whatsapp',
         recipient_type: 'individual',
-        to: cleanPhone,
+        to: cleanPhone
       };
 
       if (mediaUrl && mediaType && mediaType !== 'none') {
@@ -45,7 +90,7 @@ export async function sendWhatsAppMessage(
       const res = await fetch(url, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${config.apiAccessToken}`,
+          Authorization: `Bearer ${config.apiAccessToken}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify(payload)
@@ -55,6 +100,7 @@ export async function sendWhatsAppMessage(
       if (!res.ok) {
         return {
           success: false,
+          via: 'cloud_api',
           error: data?.error?.message || `WhatsApp API error (${res.status})`,
           rawResponse: data
         };
@@ -63,22 +109,24 @@ export async function sendWhatsAppMessage(
       const messageId = data?.messages?.[0]?.id || `wamid.${Date.now()}`;
       return {
         success: true,
+        via: 'cloud_api',
         messageId,
         rawResponse: data
       };
     } catch (err: unknown) {
       return {
         success: false,
+        via: 'cloud_api',
         error: err instanceof Error ? err.message : 'Network error contacting WhatsApp API'
       };
     }
   }
 
-  // Live Simulation for Development / Sandbox
-  // Generates genuine WhatsApp Cloud API Message ID format
+  // 3. Live Simulation for Development / Sandbox
   const mockMsgId = `wamid.HBgL${cleanPhone}U${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).substring(2, 6).toUpperCase()}QQA=`;
   return {
     success: true,
+    via: 'simulation',
     messageId: mockMsgId,
     rawResponse: {
       messaging_product: 'whatsapp',
@@ -99,7 +147,6 @@ export function processInboundWebhook(
     const changes = (entry?.changes as Record<string, unknown>[])?.[0];
     const value = changes?.value as Record<string, unknown>;
 
-    // 1. Check for incoming user messages (e.g. STOP)
     const messages = value?.messages as Record<string, unknown>[];
     if (messages && messages.length > 0) {
       for (const msg of messages) {
@@ -113,7 +160,6 @@ export function processInboundWebhook(
       }
     }
 
-    // 2. Check for message delivery / read receipts
     const statuses = value?.statuses as Record<string, unknown>[];
     if (statuses && statuses.length > 0) {
       for (const st of statuses) {

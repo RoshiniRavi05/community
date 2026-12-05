@@ -1,7 +1,8 @@
 import { getDatabase, saveDatabase, logAuditAction } from '../db/storage';
 import { validateMessageAgainstAntiSpam } from './antispam';
-import { sendWhatsAppMessage } from '../whatsapp/api';
-import { Campaign, MessageLog, AutomationError } from '../db/types';
+import { sendWhatsAppMessage, sendCommunityBroadcast } from '../whatsapp/api';
+import { isWorkerConfigured } from '../whatsapp/worker-client';
+import { MessageLog, AutomationError } from '../db/types';
 
 export interface SchedulerRunResult {
   processedCampaigns: number;
@@ -28,7 +29,6 @@ export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
     return result;
   }
 
-  // Find campaigns ready for processing:
   // STRICT GUARD: scheduled AND explicitly approved by Doctor, with scheduledAt <= now
   const dueCampaigns = db.campaigns.filter(c => {
     if (c.status !== 'scheduled' || !c.isDoctorApproved) return false;
@@ -36,12 +36,90 @@ export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
     return scheduledTime <= now.getTime();
   });
 
+  const primaryGroupJid =
+    db.whatsappConfig.targetGroupJid ||
+    db.whatsappConfig.communityGroups?.find(g => g.isPrimary && g.groupJid)?.groupJid;
+
   for (const campaign of dueCampaigns) {
     result.processedCampaigns++;
     campaign.status = 'processing';
     await saveDatabase(db);
 
-    // Target members
+    const targetGroupJid = campaign.targetGroupJid || primaryGroupJid;
+    const useCommunityBridge =
+      Boolean(targetGroupJid) &&
+      isWorkerConfigured() &&
+      db.whatsappConfig.integrationMode !== 'cloud_api';
+
+    // ── OPTION B: DIRECT WHATSAPP COMMUNITY GROUP BROADCAST (BAILEYS WORKER) ──
+    if (useCommunityBridge && targetGroupJid) {
+      const communityRes = await sendCommunityBroadcast(
+        targetGroupJid,
+        campaign.message,
+        campaign.mediaUrl,
+        campaign.mediaType
+      );
+
+      if (communityRes.success) {
+        campaign.whatsappMessageId = communityRes.messageId;
+        campaign.targetGroupJid = targetGroupJid;
+        campaign.sentCount = 1;
+        campaign.deliveredCount = 1;
+        campaign.blockedCount = 0;
+        campaign.failedCount = 0;
+        campaign.status = 'completed';
+        campaign.updatedAt = now.toISOString();
+        result.totalMessagesSent += 1;
+
+        const groupLabel =
+          db.whatsappConfig.communityName ||
+          db.whatsappConfig.communityGroups?.find(g => g.groupJid === targetGroupJid)?.name ||
+          'WhatsApp Community';
+
+        db.messageLogs.unshift({
+          id: `log_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+          campaignId: campaign.id,
+          campaignTitle: campaign.title,
+          recipientId: targetGroupJid,
+          recipientName: groupLabel,
+          recipientPhone: targetGroupJid,
+          messageText: campaign.message,
+          mediaUrl: campaign.mediaUrl,
+          status: 'delivered',
+          whatsappMessageId: communityRes.messageId,
+          timestamp: now.toISOString(),
+          deliveredAt: now.toISOString()
+        });
+
+        result.details.push(
+          `Community broadcast "${campaign.title}" posted to ${groupLabel} (${targetGroupJid}).`
+        );
+      } else {
+        campaign.sentCount = 0;
+        campaign.deliveredCount = 0;
+        campaign.failedCount = 1;
+        campaign.status = 'failed';
+        campaign.updatedAt = now.toISOString();
+        result.totalErrors += 1;
+
+        db.errors.unshift({
+          id: `err_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`,
+          timestamp: now.toISOString(),
+          severity: 'high',
+          component: 'WhatsApp API',
+          errorMessage: `Community broadcast failed (${targetGroupJid}): ${communityRes.error}`,
+          campaignId: campaign.id,
+          resolved: false
+        });
+
+        result.details.push(
+          `Community broadcast "${campaign.title}" failed: ${communityRes.error}`
+        );
+      }
+      continue;
+    }
+
+    // ── STANDARD 1-ON-1 DISPATCH (CLOUD API / SIMULATION FALLBACK) ──
     let recipients = db.members;
     if (campaign.targetSegmentId !== 'all' && campaign.targetSegmentId !== 'seg_all') {
       const segment = db.segments.find(s => s.id === campaign.targetSegmentId);
@@ -66,7 +144,6 @@ export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
     let failedCount = 0;
 
     for (const member of recipients) {
-      // 1. Anti-spam & Frequency Validation
       const validation = validateMessageAgainstAntiSpam(
         member,
         campaign,
@@ -79,11 +156,11 @@ export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
         blockedCount++;
         result.totalMessagesBlocked++;
 
-        const logStatus = validation.code === 'OPT_OUT' 
-          ? 'blocked_optout' 
+        const logStatus = validation.code === 'OPT_OUT'
+          ? 'blocked_optout'
           : validation.code === 'QUIET_HOURS'
-          ? 'blocked_quiet_hours'
-          : 'blocked_spam';
+            ? 'blocked_quiet_hours'
+            : 'blocked_spam';
 
         const blockedLog: MessageLog = {
           id: `log_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -102,7 +179,6 @@ export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
         continue;
       }
 
-      // 2. Dispatch via WhatsApp Cloud API
       const sendRes = await sendWhatsAppMessage(
         member.phone,
         campaign.message,
@@ -114,6 +190,9 @@ export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
       if (sendRes.success) {
         sentCount++;
         result.totalMessagesSent++;
+        if (!campaign.whatsappMessageId && sendRes.messageId) {
+          campaign.whatsappMessageId = sendRes.messageId;
+        }
 
         const successLog: MessageLog = {
           id: `log_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
@@ -131,7 +210,6 @@ export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
         };
         db.messageLogs.unshift(successLog);
 
-        // Update member communication history
         member.lastMessageDate = now.toISOString();
         const minIntervalHours = db.antiSpamSettings.minIntervalHours || 48;
         member.nextEligiblePromoDate = new Date(now.getTime() + minIntervalHours * 3600000).toISOString();
@@ -168,7 +246,7 @@ export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
     }
 
     campaign.sentCount = sentCount;
-    campaign.deliveredCount = sentCount; // Initial delivery receipt
+    campaign.deliveredCount = sentCount;
     campaign.blockedCount = blockedCount;
     campaign.failedCount = failedCount;
     campaign.updatedAt = now.toISOString();
@@ -188,7 +266,11 @@ export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
 
   await saveDatabase(db);
   if (result.processedCampaigns > 0) {
-    await logAuditAction('Background Scheduler', 'DISPATCH_COMPLETED', `Processed ${result.processedCampaigns} campaigns: ${result.totalMessagesSent} delivered.`);
+    await logAuditAction(
+      'Background Scheduler',
+      'DISPATCH_COMPLETED',
+      `Processed ${result.processedCampaigns} campaigns: ${result.totalMessagesSent} dispatched.`
+    );
   }
 
   return result;

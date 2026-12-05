@@ -1,29 +1,42 @@
 'use client';
 
-import React, { useState } from 'react';
-import { 
-  Send, 
-  RotateCw, 
-  CheckCircle2, 
-  ExternalLink,
+import React, { useState, useEffect } from 'react';
+import {
+  Send,
+  RotateCw,
+  CheckCircle2,
   Copy,
   Plus,
-  Trash2,
-  Edit2,
   Users,
   MessageCircle,
-  Link2,
-  ShieldCheck,
   AlertTriangle,
-  Info,
   Check,
-  Key,
-  Globe,
+  X,
+  QrCode,
   Radio,
-  Server,
-  X
+  LogOut
 } from 'lucide-react';
 import { WhatsAppConfig, WhatsAppCommunityGroup } from '@/lib/db/types';
+
+interface WorkerBridgeState {
+  configured: boolean;
+  status: 'connected' | 'qr_ready' | 'disconnected';
+  qrDataUrl?: string | null;
+  phoneNumber?: string | null;
+  pushName?: string | null;
+  lastConnectedAt?: string | null;
+  lastError?: string | null;
+}
+
+interface WorkerGroupItem {
+  jid: string;
+  subject: string;
+  size: number;
+  isCommunity: boolean;
+  isCommunityAnnounce: boolean;
+  linkedParent: string | null;
+  announceOnly: boolean;
+}
 
 interface WhatsAppIntegrationViewProps {
   config: WhatsAppConfig;
@@ -40,25 +53,32 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
   config,
   onSendTestMessage,
   onTestConnection,
-  onSimulateWebhook,
-  onUpdateCommunityConfig,
   onSaveCommunityGroup,
-  onDeleteCommunityGroup,
   onUpdateCloudApiConfig
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'capabilities' | 'community_links' | 'api_config' | 'test_console'>('overview');
+  const [activeTab, setActiveTab] = useState<
+    'overview' | 'bridge' | 'capabilities' | 'community_links' | 'api_config' | 'test_console'
+  >('overview');
 
   // Community config
-  const [communityName, setCommunityName] = useState(config.communityName || 'CommUnity Health & Operations');
-  const [mainInviteLink, setMainInviteLink] = useState(config.mainInviteLink || 'https://chat.whatsapp.com/sampleMainCommunityLink');
+  const [communityName] = useState(config.communityName || 'CommUnity Health & Operations');
+  const [mainInviteLink] = useState(config.mainInviteLink || 'https://chat.whatsapp.com/sampleMainCommunityLink');
   const [copiedLabel, setCopiedLabel] = useState<string | null>(null);
+
+  // Baileys Bridge state
+  const [bridgeState, setBridgeState] = useState<WorkerBridgeState | null>(null);
+  const [bridgeGroups, setBridgeGroups] = useState<WorkerGroupItem[]>([]);
+  const [selectedTargetJid, setSelectedTargetJid] = useState(config.targetGroupJid || '');
+  const [isLoadingBridge, setIsLoadingBridge] = useState(false);
+  const [isLoadingGroups, setIsLoadingGroups] = useState(false);
+  const [bridgeNotice, setBridgeNotice] = useState<string | null>(null);
 
   // Group modal state
   const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
   const [groupName, setGroupName] = useState('');
   const [groupLink, setGroupLink] = useState('');
-  const [groupCategory, setGroupCategory] = useState<any>('camps_tiruppur');
-  const [groupAudience, setGroupAudience] = useState('Tiruppur Community');
+  const [groupCategory] = useState<'camps_tiruppur'>('camps_tiruppur');
+  const [groupAudience] = useState('Tiruppur Community');
 
   // Cloud API credentials state
   const [phoneNumberId, setPhoneNumberId] = useState(config.phoneNumberId || '108459201948123');
@@ -78,18 +98,107 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
   const [isTestingConn, setIsTestingConn] = useState(false);
   const [connResult, setConnResult] = useState<any>(null);
 
-  // Webhook simulation state
-  const [isSimulating, setIsSimulating] = useState(false);
-  const [webhookResult, setWebhookResult] = useState<any>(null);
+  const fetchBridgeStatus = async () => {
+    setIsLoadingBridge(true);
+    setBridgeNotice(null);
+    try {
+      const res = await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'BRIDGE_STATUS' })
+      });
+      const json = await res.json();
+      if (json.bridge) {
+        setBridgeState(json.bridge);
+      }
+      if (json.targetGroupJid) {
+        setSelectedTargetJid(json.targetGroupJid);
+      }
+    } catch (err: any) {
+      setBridgeNotice(err.message || 'Unable to fetch Baileys worker status.');
+    } finally {
+      setIsLoadingBridge(false);
+    }
+  };
 
-  // Copy helper
+  useEffect(() => {
+    if (activeTab === 'bridge' || activeTab === 'overview') {
+      fetchBridgeStatus();
+    }
+  }, [activeTab]);
+
+  const handleLoadWorkerGroups = async () => {
+    setIsLoadingGroups(true);
+    setBridgeNotice(null);
+    try {
+      const res = await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'BRIDGE_GROUPS' })
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBridgeNotice(json.error || 'Could not load WhatsApp Communities.');
+        return;
+      }
+      setBridgeGroups(json.groups || []);
+      if ((json.groups || []).length === 0) {
+        setBridgeNotice('Connected, but no WhatsApp Communities or groups were found on this number.');
+      }
+    } catch (err: any) {
+      setBridgeNotice(err.message || 'Error loading WhatsApp Communities.');
+    } finally {
+      setIsLoadingGroups(false);
+    }
+  };
+
+  const handleSetTargetCommunity = async (groupJid: string, subject?: string) => {
+    setBridgeNotice(null);
+    try {
+      const res = await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'BRIDGE_SET_TARGET',
+          targetGroupJid: groupJid,
+          communityName: subject
+        })
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setBridgeNotice(json.error || 'Failed to save target Community.');
+        return;
+      }
+      setSelectedTargetJid(groupJid);
+      setBridgeNotice(`Linked target WhatsApp Community: ${subject || groupJid}`);
+    } catch (err: any) {
+      setBridgeNotice(err.message || 'Error saving target Community.');
+    }
+  };
+
+  const handleDisconnectBridge = async () => {
+    setBridgeNotice(null);
+    setIsLoadingBridge(true);
+    try {
+      const res = await fetch('/api/whatsapp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'BRIDGE_LOGOUT' })
+      });
+      const json = await res.json();
+      setBridgeNotice(json.message || json.error || 'Disconnected WhatsApp session.');
+      await fetchBridgeStatus();
+    } finally {
+      setIsLoadingBridge(false);
+    }
+  };
+
   const handleCopy = (text: string, label: string) => {
     navigator.clipboard.writeText(text);
     setCopiedLabel(label);
     setTimeout(() => setCopiedLabel(null), 2000);
   };
 
-  // Run Connection Test
   const handleRunConnectionTest = async () => {
     setIsTestingConn(true);
     try {
@@ -102,7 +211,6 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
     }
   };
 
-  // Run Send Test Message
   const handleSendTest = async () => {
     setIsSendingTest(true);
     try {
@@ -115,7 +223,6 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
     }
   };
 
-  // Save API Credentials
   const handleSaveApiCredentials = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSavingApi(true);
@@ -136,7 +243,6 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
     }
   };
 
-  // Add Group Link
   const handleAddGroupSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!groupName || !groupLink) return;
@@ -153,9 +259,11 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
     setGroupLink('');
   };
 
+  const liveBridgeStatus = bridgeState?.status || config.workerStatus || 'disconnected';
+
   return (
     <div className="space-y-4">
-      {/* 1. TOP STATUS HEADER (Connection status, Business account details, Connected number) */}
+      {/* 1. TOP STATUS HEADER */}
       <div className="bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md p-4">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="flex items-start gap-3">
@@ -163,69 +271,91 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
               <MessageCircle className="w-5 h-5 text-[#27833A]" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 flex-wrap">
                 <h2 className="text-sm font-semibold text-[var(--text-main)]">
-                  WhatsApp Business Cloud API Integration
+                  WhatsApp Community Bridge & Cloud API
                 </h2>
                 <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-[var(--kpi-icon-bg)] text-[var(--text-main)] border border-[var(--border-card)] transition-colors">
-                  <span className="w-1.5 h-1.5 rounded-full bg-[#27833A]"></span>
-                  <span>Connected (Live)</span>
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      liveBridgeStatus === 'connected'
+                        ? 'bg-[#27833A]'
+                        : liveBridgeStatus === 'qr_ready'
+                          ? 'bg-amber-500'
+                          : 'bg-stone-400'
+                    }`}
+                  ></span>
+                  <span>
+                    {liveBridgeStatus === 'connected'
+                      ? 'Worker Connected (Live)'
+                      : liveBridgeStatus === 'qr_ready'
+                        ? 'QR Ready to Scan'
+                        : 'Bridge Standby'}
+                  </span>
                 </span>
               </div>
               <p className="text-[11px] text-[var(--text-sub)] mt-0.5">
-                Official Meta Graph API v20.0 • Production Endpoint Verified
+                Option B: 24/7 Baileys Community Bridge + Live Join/Leave & Read Receipt Sync
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             <button
+              onClick={() => setActiveTab('bridge')}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#87936C] hover:bg-[#77835c] text-white transition text-xs font-medium shadow-xs"
+            >
+              <QrCode className="w-3.5 h-3.5" />
+              <span>QR Link & Community</span>
+            </button>
+            <button
               onClick={handleRunConnectionTest}
               disabled={isTestingConn}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--bg-muted)] border border-[var(--border-card)] text-[var(--text-main)] hover:text-white transition text-xs font-medium disabled:opacity-50"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[var(--bg-muted)] border border-[var(--border-card)] text-[var(--text-main)] hover:opacity-80 transition text-xs font-medium disabled:opacity-50"
             >
               <RotateCw className={`w-3.5 h-3.5 ${isTestingConn ? 'animate-spin text-[#27833A]' : ''}`} />
-              <span>{isTestingConn ? 'Testing API...' : 'Test Connection'}</span>
+              <span>{isTestingConn ? 'Testing...' : 'Test Connection'}</span>
             </button>
           </div>
         </div>
 
-        {/* Business Account Details Grid */}
+        {/* Business & Target Community Details Grid */}
         <div className="mt-4 pt-3 border-t border-[var(--border-card)] grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
           <div>
-            <span className="text-[10px] text-[var(--text-sub)] block">Business Account ID</span>
-            <span className="font-mono text-[var(--text-main)] text-[11px] truncate block" title={businessAccountId}>
-              {businessAccountId}
+            <span className="text-[10px] text-[var(--text-sub)] block">Active Integration Mode</span>
+            <span className="font-mono text-[var(--text-main)] text-[11px] truncate block">
+              {config.integrationMode || 'community_group'}
             </span>
           </div>
 
           <div>
-            <span className="text-[10px] text-[var(--text-sub)] block">Phone Number ID</span>
-            <span className="font-mono text-[var(--text-main)] text-[11px] truncate block" title={phoneNumberId}>
-              {phoneNumberId}
+            <span className="text-[10px] text-[var(--text-sub)] block">Target Community JID</span>
+            <span className="font-mono text-[var(--text-main)] text-[11px] truncate block" title={selectedTargetJid || 'Not linked yet'}>
+              {selectedTargetJid || 'Not selected yet'}
             </span>
           </div>
 
           <div>
-            <span className="text-[10px] text-[var(--text-sub)] block">Connected Number</span>
+            <span className="text-[10px] text-[var(--text-sub)] block">Linked Clinic SIM</span>
             <span className="font-mono text-[var(--text-main)] text-[11px] block">
-              +91 (Official Business Desk)
+              {bridgeState?.phoneNumber || '+91 (Link via QR)'}
             </span>
           </div>
 
           <div>
-            <span className="text-[10px] text-[var(--text-sub)] block">Daily Limit & Tier</span>
+            <span className="text-[10px] text-[var(--text-sub)] block">Bridge Status</span>
             <span className="text-[var(--text-main)] text-[11px] block font-mono">
-              Tier 2 (10,000 msgs / day)
+              {bridgeState?.configured ? liveBridgeStatus.toUpperCase() : 'WORKER_URL unset'}
             </span>
           </div>
         </div>
       </div>
 
       {/* Navigation Sub-Tabs */}
-      <div className="flex items-center gap-1 border-b border-[var(--border-card)] text-xs">
+      <div className="flex items-center gap-1 border-b border-[var(--border-card)] text-xs overflow-x-auto">
         {[
           { id: 'overview', label: 'Overview & Health' },
+          { id: 'bridge', label: 'Community Bridge (QR)' },
           { id: 'capabilities', label: 'Platform Capabilities Matrix' },
           { id: 'community_links', label: 'Community Groups & Links' },
           { id: 'api_config', label: 'API Configuration' },
@@ -234,9 +364,9 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id as any)}
-            className={`px-3 py-2 font-medium border-b-2 transition -mb-px ${
+            className={`px-3 py-2 font-medium border-b-2 transition -mb-px whitespace-nowrap ${
               activeTab === tab.id
-                ? 'border-[#87936C] text-white font-semibold'
+                ? 'border-[#87936C] text-[var(--text-main)] font-semibold'
                 : 'border-transparent text-[var(--text-sub)] hover:text-[var(--text-main)]'
             }`}
           >
@@ -249,73 +379,222 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
       {activeTab === 'overview' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {/* Webhook Status */}
             <div className="bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md p-4">
-              <div className="text-[10px] text-[var(--text-sub)] uppercase font-semibold">Webhook Status</div>
+              <div className="text-[10px] text-[var(--text-sub)] uppercase font-semibold">Bridge Webhook Endpoint</div>
               <div className="mt-1 flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-emerald-400"></span>
+                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
                 <span className="font-semibold text-[var(--text-main)] text-sm">Active & Listening</span>
               </div>
               <div className="mt-3 text-[11px] text-[var(--text-sub)] border-t border-[var(--border-card)] pt-2">
-                Callback URL: <code className="text-[var(--text-main)] font-mono text-[10px] block mt-0.5">https://hub.example.com/api/whatsapp/webhook</code>
+                Endpoint: <code className="text-[var(--text-main)] font-mono text-[10px] block mt-0.5">/api/whatsapp/bridge-webhook</code>
               </div>
             </div>
 
-            {/* Last Successful Synchronization */}
             <div className="bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md p-4">
-              <div className="text-[10px] text-[var(--text-sub)] uppercase font-semibold">Last Synchronization</div>
+              <div className="text-[10px] text-[var(--text-sub)] uppercase font-semibold">Baileys Worker Link</div>
               <div className="mt-1 font-mono text-sm text-[var(--text-main)]">
-                {new Date().toLocaleTimeString()} Today
+                {bridgeState?.configured ? liveBridgeStatus : 'Not configured locally'}
               </div>
               <div className="mt-3 text-[11px] text-[var(--text-sub)] border-t border-[var(--border-card)] pt-2">
-                Status: <span className="text-emerald-400 font-medium">All delivery receipts synced</span>
+                Phone: <span className="text-[#27833A] font-medium">{bridgeState?.phoneNumber || 'Pending QR scan'}</span>
               </div>
             </div>
 
-            {/* Quality Score */}
             <div className="bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md p-4">
-              <div className="text-[10px] text-[var(--text-sub)] uppercase font-semibold">Quality Rating</div>
+              <div className="text-[10px] text-[var(--text-sub)] uppercase font-semibold">Target Community</div>
               <div className="mt-1 flex items-center gap-1.5">
-                <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-[#87936C]/20 text-[#27833A] border border-[#87936C]/30">
-                  HIGH (GREEN)
+                <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-[#87936C]/20 text-[#27833A] border border-[#87936C]/30 truncate">
+                  {selectedTargetJid ? 'LINKED' : 'SELECT GROUP'}
                 </span>
               </div>
-              <div className="mt-3 text-[11px] text-[var(--text-sub)] border-t border-[var(--border-card)] pt-2">
-                Zero spam flags or opt-out threshold violations
+              <div className="mt-3 text-[11px] text-[var(--text-sub)] border-t border-[var(--border-card)] pt-2 truncate">
+                {selectedTargetJid || 'Open Community Bridge (QR) tab to link'}
               </div>
             </div>
           </div>
 
-          {/* Connection Test Output */}
           {connResult && (
-            <div className={`p-3.5 rounded-md border text-xs ${
-              connResult.success 
-                ? 'bg-emerald-950/20 border-emerald-800 text-emerald-200' 
-                : 'bg-rose-950/20 border-rose-800 text-rose-200'
-            }`}>
+            <div
+              className={`p-3.5 rounded-md border text-xs ${
+                connResult.success
+                  ? 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                  : 'bg-rose-50 dark:bg-rose-950/20 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+              }`}
+            >
               <div className="font-semibold flex items-center gap-1.5">
-                {connResult.success ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <AlertTriangle className="w-4 h-4 text-rose-400" />}
-                <span>{connResult.message || (connResult.success ? 'Meta API Connection Healthy' : 'API Connection Failed')}</span>
+                {connResult.success ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 text-rose-600" />
+                )}
+                <span>{connResult.message || (connResult.success ? 'Connection Healthy' : 'Connection Failed')}</span>
               </div>
-              {connResult.verifiedAt && (
-                <div className="mt-1 font-mono text-[10px] text-[var(--text-sub)]">
-                  Latency: 142ms • Endpoint: graph.facebook.com/v20.0 • Timestamp: {connResult.verifiedAt}
-                </div>
-              )}
             </div>
           )}
         </div>
       )}
 
-      {/* TAB 2: PLATFORM CAPABILITIES MATRIX (Section 7 Investigation requirement) */}
+      {/* TAB 2: BAILEYS COMMUNITY BRIDGE (QR LINK & COMMUNITY SELECTOR) */}
+      {activeTab === 'bridge' && (
+        <div className="space-y-4">
+          <div className="bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md p-4 space-y-4 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-[var(--border-card)] pb-3">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--text-main)] flex items-center gap-2">
+                  <Radio className="w-4 h-4 text-[#87936C]" />
+                  <span>24/7 Baileys WhatsApp Community Worker</span>
+                </h3>
+                <p className="text-[11px] text-[var(--text-sub)] mt-0.5">
+                  Link your dedicated clinic SIM once via QR code to auto-post Doctor-approved messages and track live joins, leaves &amp; read receipts.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={fetchBridgeStatus}
+                  disabled={isLoadingBridge}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#87936C] hover:bg-[#77835c] text-white font-medium transition disabled:opacity-50"
+                >
+                  <RotateCw className={`w-3.5 h-3.5 ${isLoadingBridge ? 'animate-spin' : ''}`} />
+                  <span>{isLoadingBridge ? 'Refreshing...' : 'Refresh Status / QR'}</span>
+                </button>
+                {liveBridgeStatus === 'connected' && (
+                  <button
+                    onClick={handleDisconnectBridge}
+                    className="flex items-center gap-1 px-3 py-1.5 rounded bg-rose-600 hover:bg-rose-700 text-white font-medium transition"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Disconnect SIM</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {bridgeNotice && (
+              <div className="p-2.5 rounded bg-[var(--bg-app)] border border-[var(--border-card)] text-[var(--text-main)] text-[11px]">
+                {bridgeNotice}
+              </div>
+            )}
+
+            {!bridgeState?.configured ? (
+              <div className="p-4 rounded-md bg-[var(--bg-app)] border border-[var(--border-card)] space-y-2">
+                <div className="font-semibold text-[var(--text-main)]">Worker Not Configured Yet</div>
+                <p className="text-[11px] text-[var(--text-sub)] leading-relaxed">
+                  Start the <code className="font-mono text-[var(--text-main)]">whatsapp-worker/</code> service on your VPS (or locally on port 4000) and set{' '}
+                  <code className="font-mono text-[var(--text-main)]">WORKER_URL</code> and{' '}
+                  <code className="font-mono text-[var(--text-main)]">WORKER_SECRET</code> in <code className="font-mono text-[var(--text-main)]">.env.local</code> / Vercel.
+                </p>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {/* Left: QR / Session Box */}
+                <div className="p-4 rounded-md bg-[var(--bg-app)] border border-[var(--border-card)] flex flex-col items-center justify-center text-center space-y-3 min-h-[240px]">
+                  {liveBridgeStatus === 'connected' ? (
+                    <>
+                      <div className="w-12 h-12 rounded-full bg-emerald-500/15 text-[#27833A] flex items-center justify-center">
+                        <CheckCircle2 className="w-7 h-7" />
+                      </div>
+                      <div>
+                        <div className="font-semibold text-[var(--text-main)] text-sm">Clinic WhatsApp Linked</div>
+                        <div className="text-[11px] text-[var(--text-sub)] font-mono mt-0.5">
+                          {bridgeState.pushName || 'Clinic Desk'} • {bridgeState.phoneNumber || 'Connected'}
+                        </div>
+                      </div>
+                    </>
+                  ) : bridgeState.qrDataUrl ? (
+                    <>
+                      <div className="font-semibold text-[var(--text-main)]">Scan QR Code in WhatsApp</div>
+                      <img
+                        src={bridgeState.qrDataUrl}
+                        alt="WhatsApp Link QR Code"
+                        className="w-48 h-48 rounded-md border border-[var(--border-card)] bg-white p-2"
+                      />
+                      <p className="text-[10px] text-[var(--text-sub)]">
+                        Open WhatsApp on your clinic SIM phone → Linked Devices → Link a Device
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <QrCode className="w-8 h-8 text-[var(--text-sub)] opacity-50" />
+                      <div className="text-[11px] text-[var(--text-sub)]">
+                        {bridgeState.lastError || 'Waiting for worker connection. Click "Refresh Status / QR".'}
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* Right: Target WhatsApp Community Picker */}
+                <div className="p-4 rounded-md bg-[var(--bg-app)] border border-[var(--border-card)] space-y-3 flex flex-col justify-between">
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-[var(--text-main)]">Target WhatsApp Community</span>
+                      <button
+                        onClick={handleLoadWorkerGroups}
+                        disabled={isLoadingGroups || liveBridgeStatus !== 'connected'}
+                        className="px-2.5 py-1 rounded bg-[#87936C] hover:bg-[#77835c] text-white text-[11px] font-medium disabled:opacity-50"
+                      >
+                        {isLoadingGroups ? 'Loading...' : 'Fetch My Communities'}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-[var(--text-sub)]">
+                      Doctor-approved scheduled messages will automatically post to this WhatsApp Community / Announcement Group.
+                    </p>
+
+                    <div className="p-2.5 rounded bg-[var(--bg-card)] border border-[var(--border-card)] text-[11px]">
+                      <span className="text-[10px] text-[var(--text-sub)] block">Currently Linked JID:</span>
+                      <span className="font-mono text-[var(--text-main)] font-semibold break-all">
+                        {selectedTargetJid || 'None selected'}
+                      </span>
+                    </div>
+
+                    {bridgeGroups.length > 0 && (
+                      <div className="max-h-48 overflow-y-auto divide-y divide-[var(--border-card)] border border-[var(--border-card)] rounded bg-[var(--bg-card)]">
+                        {bridgeGroups.map(g => (
+                          <div key={g.jid} className="p-2.5 flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="font-medium text-[var(--text-main)] truncate">
+                                {g.subject}
+                                {g.isCommunityAnnounce && (
+                                  <span className="ml-1.5 text-[9px] px-1.5 py-0.5 rounded bg-[#87936C]/20 text-[#27833A] font-semibold">
+                                    Announcements
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-[10px] text-[var(--text-sub)] font-mono truncate">
+                                <Users className="w-3 h-3 inline mr-1" />
+                                {g.size} members • {g.jid}
+                              </div>
+                            </div>
+                            <button
+                              onClick={() => handleSetTargetCommunity(g.jid, g.subject)}
+                              className={`px-2.5 py-1 rounded text-[11px] font-medium shrink-0 ${
+                                selectedTargetJid === g.jid
+                                  ? 'bg-[#27833A] text-white'
+                                  : 'bg-[var(--bg-muted)] text-[var(--text-main)] hover:bg-[#87936C] hover:text-white'
+                              }`}
+                            >
+                              {selectedTargetJid === g.jid ? 'Selected' : 'Select'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: PLATFORM CAPABILITIES MATRIX */}
       {activeTab === 'capabilities' && (
         <div className="bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md p-4 space-y-4">
           <div>
             <h3 className="text-xs font-semibold text-[var(--text-main)]">
-              Official WhatsApp Business Platform Capabilities Matrix
+              WhatsApp Integration Capabilities Matrix
             </h3>
             <p className="text-[11px] text-[var(--text-sub)] mt-0.5">
-              Strictly verified against Meta Cloud API documentation. Unofficial scraping and session tampering are disabled.
+              Comparing Official Cloud API vs. Option B Baileys Community Bridge.
             </p>
           </div>
 
@@ -324,85 +603,30 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
               <thead className="bg-[var(--bg-app)] text-[10px] text-[var(--text-sub)] uppercase font-semibold border-b border-[var(--border-card)]">
                 <tr>
                   <th className="py-2.5 px-3">Operation / Capability</th>
-                  <th className="py-2.5 px-3">Official Cloud API Support</th>
-                  <th className="py-2.5 px-3">Community Hub Implementation</th>
-                  <th className="py-2.5 px-3">Compliance & Policy Status</th>
+                  <th className="py-2.5 px-3">Official Cloud API</th>
+                  <th className="py-2.5 px-3">Baileys Community Bridge (Active)</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-card)]/60">
                 <tr>
-                  <td className="py-2.5 px-3 font-medium text-[var(--text-main)]">
-                    1-on-1 Messages & Templates
-                  </td>
-                  <td className="py-2.5 px-3 text-emerald-400 font-mono text-[11px]">
-                    Supported
-                  </td>
-                  <td className="py-2.5 px-3 text-[var(--text-main)]">
-                    Automated background queue dispatch via Meta Graph API
-                  </td>
-                  <td className="py-2.5 px-3 text-emerald-400 text-[11px]">
-                    Fully Compliant
-                  </td>
+                  <td className="py-2.5 px-3 font-medium text-[var(--text-main)]">Auto-Post into WhatsApp Community</td>
+                  <td className="py-2.5 px-3 text-rose-500 font-mono text-[11px]">Unsupported</td>
+                  <td className="py-2.5 px-3 text-[#27833A] font-medium text-[11px]">Supported via Linked Clinic SIM</td>
                 </tr>
-
                 <tr>
-                  <td className="py-2.5 px-3 font-medium text-[var(--text-main)]">
-                    Message Delivery & Read Receipts
-                  </td>
-                  <td className="py-2.5 px-3 text-emerald-400 font-mono text-[11px]">
-                    Supported
-                  </td>
-                  <td className="py-2.5 px-3 text-[var(--text-main)]">
-                    Webhook listener processes 'sent', 'delivered', and 'read' events
-                  </td>
-                  <td className="py-2.5 px-3 text-emerald-400 text-[11px]">
-                    Verified
-                  </td>
+                  <td className="py-2.5 px-3 font-medium text-[var(--text-main)]">Live Member Join &amp; Leave Tracking</td>
+                  <td className="py-2.5 px-3 text-amber-600 font-mono text-[11px]">Opt-out keywords only</td>
+                  <td className="py-2.5 px-3 text-[#27833A] font-medium text-[11px]">Real-time Group Join / Leave Events</td>
                 </tr>
-
                 <tr>
-                  <td className="py-2.5 px-3 font-medium text-[var(--text-main)]">
-                    Community Creation & Management
-                  </td>
-                  <td className="py-2.5 px-3 text-amber-400 font-mono text-[11px]">
-                    Restricted
-                  </td>
-                  <td className="py-2.5 px-3 text-[var(--text-main)]">
-                    Meta does not offer public Cloud API endpoints for Community creation. Maintained via administrator links.
-                  </td>
-                  <td className="py-2.5 px-3 text-amber-300 text-[11px]">
-                    Admin-Assisted Link Sharing
-                  </td>
+                  <td className="py-2.5 px-3 font-medium text-[var(--text-main)]">Read Receipt Counts per Post</td>
+                  <td className="py-2.5 px-3 text-[#27833A] font-mono text-[11px]">Supported (1:1 DMs)</td>
+                  <td className="py-2.5 px-3 text-[#27833A] font-medium text-[11px]">Deduplicated Read Count Sync</td>
                 </tr>
-
                 <tr>
-                  <td className="py-2.5 px-3 font-medium text-[var(--text-main)]">
-                    Member Join & Leave Events
-                  </td>
-                  <td className="py-2.5 px-3 text-amber-400 font-mono text-[11px]">
-                    Restricted
-                  </td>
-                  <td className="py-2.5 px-3 text-[var(--text-main)]">
-                    Community membership is verified voluntarily or via admin confirmation. Never falsely claimed.
-                  </td>
-                  <td className="py-2.5 px-3 text-[var(--text-main)] text-[11px]">
-                    Honest Status Tracking
-                  </td>
-                </tr>
-
-                <tr>
-                  <td className="py-2.5 px-3 font-medium text-[var(--text-main)]">
-                    Community Announcement Auto-Posting
-                  </td>
-                  <td className="py-2.5 px-3 text-rose-400 font-mono text-[11px]">
-                    Unsupported (Cloud API)
-                  </td>
-                  <td className="py-2.5 px-3 text-[var(--text-main)]">
-                    Administrator-assisted 1-click sharing workflow generates formatted text with media links.
-                  </td>
-                  <td className="py-2.5 px-3 text-emerald-400 text-[11px]">
-                    No Account Bans / Zero Scraping
-                  </td>
+                  <td className="py-2.5 px-3 font-medium text-[var(--text-main)]">Cost per Community Message</td>
+                  <td className="py-2.5 px-3 text-[var(--text-sub)] font-mono text-[11px]">₹0.14 – ₹1.02 / member</td>
+                  <td className="py-2.5 px-3 text-[#27833A] font-semibold text-[11px]">₹0 per message</td>
                 </tr>
               </tbody>
             </table>
@@ -410,13 +634,13 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
         </div>
       )}
 
-      {/* TAB 3: COMMUNITY GROUPS & LINKS */}
+      {/* TAB 4: COMMUNITY GROUPS & LINKS */}
       {activeTab === 'community_links' && (
         <div className="bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md p-4 space-y-4">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-xs font-semibold text-[var(--text-main)]">
-                Official WhatsApp Community & Subgroup Invites
+                Official WhatsApp Community &amp; Subgroup Invites
               </h3>
               <p className="text-[11px] text-[var(--text-sub)] mt-0.5">
                 Manage your main community invite link and neighborhood/camp subgroups
@@ -424,14 +648,13 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
             </div>
             <button
               onClick={() => setIsGroupModalOpen(true)}
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#87936C] hover:bg-[#77835c] hover:bg-[#15803d] text-white text-xs font-medium"
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[#87936C] hover:bg-[#77835c] text-white text-xs font-medium"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Add Subgroup</span>
             </button>
           </div>
 
-          {/* Main Community Link Box */}
           <div className="p-3.5 rounded bg-[var(--bg-app)] border border-[var(--border-card)] flex items-center justify-between">
             <div>
               <span className="text-[10px] text-[var(--text-sub)] uppercase font-semibold block">Primary Community Name</span>
@@ -442,17 +665,21 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
               onClick={() => handleCopy(mainInviteLink, 'Main Community Link')}
               className="flex items-center gap-1 px-2.5 py-1 rounded bg-[var(--bg-muted)] border border-[var(--border-card)] text-[var(--text-main)] text-xs"
             >
-              {copiedLabel === 'Main Community Link' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+              {copiedLabel === 'Main Community Link' ? <Check className="w-3 h-3 text-[#27833A]" /> : <Copy className="w-3 h-3" />}
               <span>{copiedLabel === 'Main Community Link' ? 'Copied' : 'Copy Link'}</span>
             </button>
           </div>
 
-          {/* Subgroups Table */}
           <div className="divide-y divide-[var(--border-card)]">
             {(config.communityGroups || []).map(group => (
               <div key={group.id} className="py-2.5 flex items-center justify-between text-xs">
                 <div>
-                  <div className="font-semibold text-[var(--text-main)]">{group.name}</div>
+                  <div className="font-semibold text-[var(--text-main)]">
+                    {group.name}
+                    {group.groupJid && (
+                      <span className="ml-2 text-[10px] font-mono text-[#27833A]">({group.groupJid})</span>
+                    )}
+                  </div>
                   <div className="text-[10px] text-[var(--text-sub)] font-mono">{group.inviteLink}</div>
                 </div>
                 <button
@@ -468,11 +695,11 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
         </div>
       )}
 
-      {/* TAB 4: API CONFIGURATION */}
+      {/* TAB 5: API CONFIGURATION */}
       {activeTab === 'api_config' && (
         <form onSubmit={handleSaveApiCredentials} className="bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md p-4 space-y-3.5 text-xs">
           {saveSuccessMsg && (
-            <div className="p-2.5 rounded bg-emerald-950/30 border border-emerald-800 text-emerald-300 flex items-center gap-2">
+            <div className="p-2.5 rounded bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
               <CheckCircle2 className="w-3.5 h-3.5" />
               <span>{saveSuccessMsg}</span>
             </div>
@@ -523,7 +750,7 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
             <button
               type="submit"
               disabled={isSavingApi}
-              className="px-4 py-1.5 rounded bg-[#87936C] hover:bg-[#77835c] hover:bg-[#15803d] text-white text-xs font-medium shadow-xs"
+              className="px-4 py-1.5 rounded bg-[#87936C] hover:bg-[#77835c] text-white text-xs font-medium shadow-xs"
             >
               {isSavingApi ? 'Saving...' : 'Save API Credentials'}
             </button>
@@ -531,7 +758,7 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
         </form>
       )}
 
-      {/* TAB 5: TEST CONSOLE */}
+      {/* TAB 6: TEST CONSOLE */}
       {activeTab === 'test_console' && (
         <div className="bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md p-4 space-y-3.5 text-xs">
           <div>
@@ -539,7 +766,7 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
               Live Test Message Sender
             </h3>
             <p className="text-[11px] text-[var(--text-sub)] mt-0.5">
-              Send a test broadcast to any recipient phone to verify WhatsApp Cloud API handshake
+              Send a test message to any phone number via Baileys Worker (or Cloud API / Simulation)
             </p>
           </div>
 
@@ -568,16 +795,20 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
           <button
             onClick={handleSendTest}
             disabled={isSendingTest}
-            className="px-4 py-1.5 rounded bg-[#87936C] hover:bg-[#77835c] hover:bg-[#15803d] text-white text-xs font-medium shadow-xs flex items-center gap-1.5"
+            className="px-4 py-1.5 rounded bg-[#87936C] hover:bg-[#77835c] text-white text-xs font-medium shadow-xs flex items-center gap-1.5"
           >
             <Send className="w-3.5 h-3.5" />
             <span>{isSendingTest ? 'Sending Test...' : 'Send Live Test Message'}</span>
           </button>
 
           {testResult && (
-            <div className={`p-3 rounded border text-xs ${
-              testResult.success ? 'bg-emerald-950/20 border-emerald-800 text-emerald-200' : 'bg-rose-950/20 border-rose-800 text-rose-200'
-            }`}>
+            <div
+              className={`p-3 rounded border text-xs ${
+                testResult.success
+                  ? 'bg-emerald-50 dark:bg-emerald-950/20 border-emerald-300 dark:border-emerald-800 text-emerald-800 dark:text-emerald-200'
+                  : 'bg-rose-50 dark:bg-rose-950/20 border-rose-300 dark:border-rose-800 text-rose-800 dark:text-rose-200'
+              }`}
+            >
               <span className="font-semibold">{testResult.success ? 'Test Broadcast Succeeded' : 'Test Dispatch Failed'}</span>
               <pre className="mt-1 font-mono text-[10px] text-[var(--text-main)] overflow-x-auto">
                 {JSON.stringify(testResult, null, 2)}
@@ -593,7 +824,7 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
           <div className="bg-[var(--bg-card)] border border-[var(--border-card)] rounded-lg max-w-sm w-full p-4 space-y-3 shadow-2xl text-xs">
             <div className="flex items-center justify-between border-b border-[var(--border-card)] pb-2">
               <h4 className="font-semibold text-[var(--text-main)]">Add WhatsApp Subgroup</h4>
-              <button onClick={() => setIsGroupModalOpen(false)} className="text-[var(--text-sub)] hover:text-white">
+              <button onClick={() => setIsGroupModalOpen(false)} className="text-[var(--text-sub)] hover:text-[var(--text-main)]">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -627,13 +858,13 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
                 <button
                   type="button"
                   onClick={() => setIsGroupModalOpen(false)}
-                  className="px-3 py-1 rounded bg-[var(--bg-muted)] text-[var(--text-main)] hover:text-white"
+                  className="px-3 py-1 rounded bg-[var(--bg-muted)] text-[var(--text-main)]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-3 py-1 rounded bg-[#87936C] hover:bg-[#77835c] hover:bg-[#15803d] text-white font-medium"
+                  className="px-3 py-1 rounded bg-[#87936C] hover:bg-[#77835c] text-white font-medium"
                 >
                   Save Group
                 </button>
