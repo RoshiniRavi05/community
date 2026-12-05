@@ -1,3 +1,5 @@
+import type { CampaignPoll } from '@/lib/db/types';
+
 export interface WorkerStatusPayload {
   configured: boolean;
   status: 'connected' | 'qr_ready' | 'disconnected';
@@ -97,12 +99,20 @@ export async function sendCommunityViaWorker(
   groupJid: string,
   message: string,
   mediaUrl?: string,
-  mediaType?: 'image' | 'video' | 'document' | 'none'
+  mediaType?: 'image' | 'video' | 'document' | 'none',
+  options?: { mediaFileName?: string; poll?: CampaignPoll }
 ): Promise<{ success: boolean; messageId?: string; error?: string }> {
   try {
     const data = await callWorker<{ success: boolean; messageId: string }>('/send-community', {
       method: 'POST',
-      body: { groupJid, message, mediaUrl, mediaType }
+      body: {
+        groupJid,
+        message,
+        mediaUrl,
+        mediaType,
+        mediaFileName: options?.mediaFileName,
+        poll: options?.poll
+      }
     });
     return { success: true, messageId: data.messageId };
   } catch (err) {
@@ -117,12 +127,20 @@ export async function sendDirectViaWorker(
   phone: string,
   message: string,
   mediaUrl?: string,
-  mediaType?: 'image' | 'video' | 'document' | 'none'
+  mediaType?: 'image' | 'video' | 'document' | 'none',
+  options?: { mediaFileName?: string; poll?: CampaignPoll }
 ): Promise<{ success: boolean; messageId?: string; error?: string }> {
   try {
     const data = await callWorker<{ success: boolean; messageId: string }>('/send-direct', {
       method: 'POST',
-      body: { phone, message, mediaUrl, mediaType }
+      body: {
+        phone,
+        message,
+        mediaUrl,
+        mediaType,
+        mediaFileName: options?.mediaFileName,
+        poll: options?.poll
+      }
     });
     return { success: true, messageId: data.messageId };
   } catch (err) {

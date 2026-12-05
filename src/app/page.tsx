@@ -735,6 +735,7 @@ export default function Home() {
           {(activeTab === 'overview' || activeTab === 'dashboard') && (
             <OverviewView
               data={data}
+              currentUserName={currentUser?.name}
               onOpenScheduleModal={openScheduleComposer}
               onOpenAddMember={() => setActiveTab('members')}
               onOpenCreateCamp={() => setActiveTab('camps')}

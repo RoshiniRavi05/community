@@ -246,23 +246,49 @@ async function connectToWhatsApp(): Promise<void> {
   });
 }
 
+interface PollPayload {
+  question: string;
+  options: string[];
+  selectableCount?: number;
+}
+
+function resolveMediaSource(mediaUrl: string): {
+  source: Buffer | { url: string };
+  mimeType?: string;
+} {
+  if (mediaUrl.startsWith('data:')) {
+    const match = mediaUrl.match(/^data:([^;]+);base64,(.+)$/);
+    if (match) {
+      return {
+        mimeType: match[1],
+        source: Buffer.from(match[2], 'base64')
+      };
+    }
+  }
+  return { source: { url: mediaUrl } };
+}
+
 function buildMessageContent(
   message: string,
   mediaUrl?: string,
-  mediaType?: 'image' | 'video' | 'document' | 'none'
+  mediaType?: 'image' | 'video' | 'document' | 'none',
+  mediaFileName?: string
 ): AnyMessageContent {
   if (mediaUrl && mediaType === 'image') {
-    return { image: { url: mediaUrl }, caption: message };
+    const { source } = resolveMediaSource(mediaUrl);
+    return { image: source, caption: message || undefined };
   }
   if (mediaUrl && mediaType === 'video') {
-    return { video: { url: mediaUrl }, caption: message };
+    const { source } = resolveMediaSource(mediaUrl);
+    return { video: source, caption: message || undefined };
   }
   if (mediaUrl && mediaType === 'document') {
+    const { source, mimeType } = resolveMediaSource(mediaUrl);
     return {
-      document: { url: mediaUrl },
-      caption: message,
-      mimetype: 'application/pdf',
-      fileName: 'document.pdf'
+      document: source,
+      caption: message || undefined,
+      mimetype: mimeType || 'application/pdf',
+      fileName: mediaFileName || 'document.pdf'
     };
   }
   return { text: message };
@@ -272,7 +298,8 @@ async function sendToJid(
   targetJid: string,
   message: string,
   mediaUrl?: string,
-  mediaType?: 'image' | 'video' | 'document' | 'none'
+  mediaType?: 'image' | 'video' | 'document' | 'none',
+  options?: { mediaFileName?: string; poll?: PollPayload }
 ) {
   if (!sock || state.status !== 'connected') {
     throw new Error('WhatsApp worker is not connected. Scan the QR code first.');
@@ -287,8 +314,43 @@ async function sendToJid(
     // Non-fatal if presence update fails
   }
 
-  const content = buildMessageContent(message, mediaUrl, mediaType);
-  const sent = await sock.sendMessage(targetJid, content);
+  let sent;
+  const poll = options?.poll;
+  if (poll && poll.question?.trim() && Array.isArray(poll.options) && poll.options.filter(Boolean).length >= 2) {
+    const cleanOptions = poll.options.map((o) => o.trim()).filter(Boolean).slice(0, 12);
+    // Optional intro message before poll bubble if provided and different from poll question
+    if (message && message.trim() && message.trim() !== poll.question.trim()) {
+      const introContent = buildMessageContent(message.trim(), mediaUrl, mediaType, options?.mediaFileName);
+      await sock.sendMessage(targetJid, introContent);
+    } else if (mediaUrl && mediaType && mediaType !== 'none') {
+      const mediaContent = buildMessageContent('', mediaUrl, mediaType, options?.mediaFileName);
+      await sock.sendMessage(targetJid, mediaContent);
+    }
+
+    let isAnnouncementGroup = false;
+    if (targetJid.endsWith('@g.us')) {
+      const meta = await sock.groupMetadata(targetJid).catch(() => null);
+      isAnnouncementGroup = Boolean(meta?.isCommunityAnnounce);
+    }
+
+    const selectableCount =
+      typeof poll.selectableCount === 'number'
+        ? Math.min(Math.max(0, poll.selectableCount), cleanOptions.length)
+        : 1;
+
+    sent = await sock.sendMessage(targetJid, {
+      poll: {
+        name: poll.question.trim(),
+        values: cleanOptions,
+        selectableCount,
+        toAnnouncementGroup: isAnnouncementGroup
+      }
+    });
+  } else {
+    const content = buildMessageContent(message, mediaUrl, mediaType, options?.mediaFileName);
+    sent = await sock.sendMessage(targetJid, content);
+  }
+
   return {
     success: true,
     messageId: sent?.key?.id || `baileys_${Date.now()}`,
@@ -311,7 +373,7 @@ function authenticateWorker(req: Request, res: Response, next: NextFunction): vo
 
 const app = express();
 app.use(cors());
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '15mb' }));
 
 app.get('/health', (_req: Request, res: Response) => {
   res.json({
@@ -359,23 +421,27 @@ app.get('/groups', authenticateWorker, async (_req: Request, res: Response) => {
 
 app.post('/send-community', authenticateWorker, async (req: Request, res: Response) => {
   try {
-    const { groupJid, message, mediaUrl, mediaType } = req.body as {
+    const { groupJid, message = '', mediaUrl, mediaType, mediaFileName, poll } = req.body as {
       groupJid?: string;
       message?: string;
       mediaUrl?: string;
       mediaType?: 'image' | 'video' | 'document' | 'none';
+      mediaFileName?: string;
+      poll?: PollPayload;
     };
 
     if (!groupJid || !groupJid.endsWith('@g.us')) {
       res.status(400).json({ error: 'Valid WhatsApp Community / Group JID (@g.us) is required.' });
       return;
     }
-    if (!message || !message.trim()) {
-      res.status(400).json({ error: 'Message content is required.' });
+    const hasPoll = Boolean(poll?.question?.trim() && (poll?.options?.filter(Boolean).length ?? 0) >= 2);
+    const hasMedia = Boolean(mediaUrl && mediaType && mediaType !== 'none');
+    if (!message.trim() && !hasPoll && !hasMedia) {
+      res.status(400).json({ error: 'Message text, media attachment, or poll with 2+ options is required.' });
       return;
     }
 
-    const result = await sendToJid(groupJid, message, mediaUrl, mediaType);
+    const result = await sendToJid(groupJid, message, mediaUrl, mediaType, { mediaFileName, poll });
     res.json(result);
   } catch (err) {
     res.status(500).json({ success: false, error: (err as Error).message });
@@ -384,11 +450,13 @@ app.post('/send-community', authenticateWorker, async (req: Request, res: Respon
 
 app.post('/send-direct', authenticateWorker, async (req: Request, res: Response) => {
   try {
-    const { phone, message, mediaUrl, mediaType } = req.body as {
+    const { phone, message = '', mediaUrl, mediaType, mediaFileName, poll } = req.body as {
       phone?: string;
       message?: string;
       mediaUrl?: string;
       mediaType?: 'image' | 'video' | 'document' | 'none';
+      mediaFileName?: string;
+      poll?: PollPayload;
     };
 
     const cleanDigits = (phone || '').replace(/\D/g, '');
@@ -396,12 +464,14 @@ app.post('/send-direct', authenticateWorker, async (req: Request, res: Response)
       res.status(400).json({ error: 'Valid recipient phone number is required.' });
       return;
     }
-    if (!message || !message.trim()) {
-      res.status(400).json({ error: 'Message content is required.' });
+    const hasPoll = Boolean(poll?.question?.trim() && (poll?.options?.filter(Boolean).length ?? 0) >= 2);
+    const hasMedia = Boolean(mediaUrl && mediaType && mediaType !== 'none');
+    if (!message.trim() && !hasPoll && !hasMedia) {
+      res.status(400).json({ error: 'Message text, media attachment, or poll with 2+ options is required.' });
       return;
     }
 
-    const result = await sendToJid(`${cleanDigits}@s.whatsapp.net`, message, mediaUrl, mediaType);
+    const result = await sendToJid(`${cleanDigits}@s.whatsapp.net`, message, mediaUrl, mediaType, { mediaFileName, poll });
     res.json(result);
   } catch (err) {
     res.status(500).json({ success: false, error: (err as Error).message });
@@ -442,7 +512,7 @@ function startSchedulerTicker() {
     return;
   }
 
-  logger.info({ intervalSec: 60, target: SCHEDULER_CRON_URL }, 'Starting 60-second auto-scheduler ticker');
+  logger.info({ intervalSec: 15, target: SCHEDULER_CRON_URL }, 'Starting 15-second auto-scheduler ticker');
   setInterval(async () => {
     try {
       const res = await fetch(SCHEDULER_CRON_URL, {
@@ -454,11 +524,16 @@ function startSchedulerTicker() {
       });
       if (!res.ok) {
         logger.warn({ status: res.status }, 'Auto-scheduler tick returned non-200');
+      } else {
+        const data = (await res.json()) as { processedCampaigns?: number; details?: string[] };
+        if (data.processedCampaigns && data.processedCampaigns > 0) {
+          logger.info({ processed: data.processedCampaigns, details: data.details }, 'Auto-scheduler dispatched due campaign(s)');
+        }
       }
     } catch (err) {
       logger.warn({ err: (err as Error).message }, 'Auto-scheduler tick failed');
     }
-  }, 60 * 1000);
+  }, 15 * 1000);
 }
 
 app.listen(PORT, () => {

@@ -1,10 +1,10 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { 
-  X, 
-  Calendar, 
-  ShieldAlert, 
+import React, { useState, useEffect, useRef } from 'react';
+import {
+  X,
+  Calendar,
+  ShieldAlert,
   Send,
   Repeat,
   Clock,
@@ -16,9 +16,14 @@ import {
   ChevronRight,
   Lock,
   Stethoscope,
-  ClipboardCheck
+  ClipboardCheck,
+  Upload,
+  FileText,
+  BarChart2,
+  Plus,
+  Trash2
 } from 'lucide-react';
-import { Campaign, AudienceSegment, Member, AntiSpamSettings, CampaignCategory, RecurrenceCadence, AuthUser } from '@/lib/db/types';
+import { Campaign, AudienceSegment, Member, AntiSpamSettings, CampaignCategory, RecurrenceCadence, AuthUser, CampaignPoll } from '@/lib/db/types';
 import { WhatsAppChatPreview } from '../preview/WhatsAppChatPreview';
 import { isWithinQuietHours, isAllowedDay } from '@/lib/scheduler/antispam';
 
@@ -91,20 +96,44 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
   const [message, setMessage] = useState(initialData?.message || TEMPLATES.announcement.text);
   const [mediaUrl, setMediaUrl] = useState(initialData?.mediaUrl || '');
   const [mediaType, setMediaType] = useState<'image' | 'video' | 'document' | 'none'>(initialData?.mediaType || 'none');
+  const [mediaFileName, setMediaFileName] = useState(initialData?.mediaFileName || '');
+  const [isUploadingMedia, setIsUploadingMedia] = useState(false);
+  const [uploadError, setUploadError] = useState('');
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [pollEnabled, setPollEnabled] = useState(Boolean(initialData?.poll?.question));
+  const [pollQuestion, setPollQuestion] = useState(initialData?.poll?.question || '');
+  const [pollOptions, setPollOptions] = useState<string[]>(
+    initialData?.poll?.options && initialData.poll.options.length >= 2
+      ? initialData.poll.options
+      : ['Yes, count me in', 'Maybe / Next time']
+  );
+  const [pollAllowMultiple, setPollAllowMultiple] = useState(
+    initialData?.poll?.selectableCount === 0
+  );
   const [linkPreviewUrl, setLinkPreviewUrl] = useState(initialData?.linkPreviewUrl || '');
   const [targetSegmentId, setTargetSegmentId] = useState(initialData?.targetSegmentId || 'seg_all');
   const [selectedCamp, setSelectedCamp] = useState('All Camps');
 
-  // Default to 7:00 PM as specified in wireframe 3
+  const toLocalISOString = (d: Date) => {
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    const hours = String(d.getHours()).padStart(2, '0');
+    const minutes = String(d.getMinutes()).padStart(2, '0');
+    return `${year}-${month}-${day}T${hours}:${minutes}`;
+  };
+
+  // Default to 7:00 PM local time as specified in wireframe 3
   const getInitialDateTime = () => {
     if (initialData?.scheduledAt) {
       const d = new Date(initialData.scheduledAt);
-      return d.toISOString().slice(0, 16);
+      if (!isNaN(d.getTime())) return toLocalISOString(d);
     }
     const d = new Date();
     d.setDate(d.getDate() + 1);
-    d.setHours(19, 0, 0, 0); // 7:00 PM as drawn in wireframe
-    return d.toISOString().slice(0, 16);
+    d.setHours(19, 0, 0, 0); // 7:00 PM local time
+    return toLocalISOString(d);
   };
 
   const [scheduledAt, setScheduledAt] = useState(getInitialDateTime());
@@ -118,15 +147,6 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
   const [cadence, setCadence] = useState<RecurrenceCadence>(initialData?.cadence || 'none');
   const [cadenceIntervalDays, setCadenceIntervalDays] = useState<number>(initialData?.cadenceIntervalDays || 1);
   const [cadenceOccurrences, setCadenceOccurrences] = useState<number>(initialData?.cadenceOccurrences || 5);
-  // Local ISO string helper (avoids UTC timezone shift)
-  const toLocalISOString = (d: Date) => {
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    const hours = String(d.getHours()).padStart(2, '0');
-    const minutes = String(d.getMinutes()).padStart(2, '0');
-    return `${year}-${month}-${day}T${hours}:${minutes}`;
-  };
 
   const formatDisplayDateTime = (iso: string) => {
     try {
@@ -194,13 +214,55 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
     });
   }, [scheduledAt, category, message, members.length, settings]);
 
+  const buildNormalizedPoll = (): CampaignPoll | undefined => {
+    if (!pollEnabled) return undefined;
+    const cleanOptions = pollOptions.map((o) => o.trim()).filter(Boolean);
+    if (!pollQuestion.trim() || cleanOptions.length < 2) return undefined;
+    return {
+      question: pollQuestion.trim(),
+      options: cleanOptions.slice(0, 12),
+      selectableCount: pollAllowMultiple ? 0 : 1
+    };
+  };
+
+  const handleMediaFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadError('');
+    setIsUploadingMedia(true);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      const res = await fetch('/api/media/upload', {
+        method: 'POST',
+        body: formData
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(json.error || 'Upload failed');
+      }
+      setMediaUrl(json.url);
+      setMediaType(json.mediaType);
+      setMediaFileName(json.fileName || file.name);
+    } catch (err: unknown) {
+      setUploadError(err instanceof Error ? err.message : 'Failed to upload file');
+    } finally {
+      setIsUploadingMedia(false);
+      e.target.value = '';
+    }
+  };
+
   const handleScheduleClick = () => {
     if (!title.trim()) {
       alert('Campaign Title is required before scheduling.');
       return;
     }
-    if (!message.trim()) {
-      alert('Message Content cannot be empty.');
+    if (pollEnabled && (!pollQuestion.trim() || pollOptions.map((o) => o.trim()).filter(Boolean).length < 2)) {
+      alert('Please enter a Poll question and at least 2 poll options.');
+      return;
+    }
+    if (!message.trim() && !pollEnabled && (mediaType === 'none' || !mediaUrl.trim())) {
+      alert('Message Content, Media Attachment, or Poll is required.');
       return;
     }
     // Sync calendar view month to currently scheduled date
@@ -224,8 +286,14 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
       alert('Campaign Title is required');
       return;
     }
-    if (!message.trim()) {
-      alert('Message Content cannot be empty');
+    const normalizedPoll = buildNormalizedPoll();
+    if (pollEnabled && !normalizedPoll) {
+      alert('Poll requires a question and at least 2 non-empty options.');
+      return;
+    }
+    const hasMedia = mediaType !== 'none' && Boolean(mediaUrl.trim());
+    if (!message.trim() && !normalizedPoll && !hasMedia) {
+      alert('Please enter message content, attach media, or configure a poll.');
       return;
     }
 
@@ -248,13 +316,17 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
         finalStatus = 'pending_approval';
       }
 
+      const effectiveMessage = message.trim() || (normalizedPoll ? normalizedPoll.question : '');
+
       await onSave({
         ...initialData,
         title: title.trim(),
-        message: message.trim(),
+        message: effectiveMessage,
         category,
-        mediaUrl: mediaType !== 'none' ? mediaUrl.trim() : undefined,
+        mediaUrl: hasMedia ? mediaUrl.trim() : undefined,
         mediaType,
+        mediaFileName: hasMedia && mediaFileName ? mediaFileName : undefined,
+        poll: normalizedPoll,
         linkPreviewUrl: linkPreviewUrl.trim() || undefined,
         targetSegmentId,
         scheduledAt: finalScheduledAt,
@@ -354,15 +426,14 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
             <div>
               <div className="flex items-center justify-between mb-1">
                 <label className="block text-[11px] font-medium text-slate-300">
-                  Message Content *
+                  {pollEnabled ? 'Message / Poll Intro (Optional)' : 'Message Content *'}
                 </label>
                 <span className="text-[10px] text-slate-500 font-mono">
                   {message.length} chars • *bold*, _italics_ supported
                 </span>
               </div>
               <textarea
-                required
-                rows={5}
+                rows={4}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 className="w-full p-2.5 rounded bg-[#090d16] border border-[#1e293b] text-slate-100 text-xs font-mono focus:outline-none focus:border-[#16a34a]"
@@ -389,46 +460,171 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
               </div>
             </div>
 
-            {/* Media Upload & Link */}
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                  Media Attachment
+            {/* Media Upload (Image / Video / PDF) & Link */}
+            <div className="space-y-2.5 p-3 rounded bg-[#090d16] border border-[#1e293b]">
+              <div className="flex items-center justify-between gap-2">
+                <label className="block text-[11px] font-medium text-slate-300">
+                  Media Attachment (Image, Video, or PDF)
                 </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    ref={fileInputRef}
+                    type="file"
+                    accept="image/*,.pdf,application/pdf,video/mp4"
+                    onChange={handleMediaFileUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    disabled={isUploadingMedia}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="text-[10px] px-2.5 py-1 rounded bg-[#16a34a]/20 hover:bg-[#16a34a]/30 text-[#22c55e] border border-[#16a34a]/40 font-medium flex items-center gap-1.5 transition disabled:opacity-50"
+                  >
+                    <Upload className="w-3 h-3" />
+                    <span>{isUploadingMedia ? 'Uploading...' : 'Upload Image / PDF'}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
                 <div className="flex gap-2">
                   <select
                     value={mediaType}
                     onChange={(e) => setMediaType(e.target.value as any)}
-                    className="w-24 px-2 py-1.5 rounded bg-[#090d16] border border-[#1e293b] text-slate-200 text-xs focus:outline-none focus:border-[#16a34a]"
+                    className="w-28 px-2 py-1.5 rounded bg-[#111726] border border-[#1e293b] text-slate-200 text-xs focus:outline-none focus:border-[#16a34a]"
                   >
                     <option value="none">None</option>
                     <option value="image">Image</option>
+                    <option value="document">PDF / Doc</option>
                     <option value="video">Video</option>
                   </select>
                   {mediaType !== 'none' && (
                     <input
                       type="text"
-                      value={mediaUrl}
-                      onChange={(e) => setMediaUrl(e.target.value)}
-                      placeholder="Image / Video URL"
-                      className="flex-1 px-2.5 py-1.5 rounded bg-[#090d16] border border-[#1e293b] text-slate-100 text-xs focus:outline-none focus:border-[#16a34a]"
+                      value={mediaUrl.startsWith('data:') ? '' : mediaUrl}
+                      onChange={(e) => {
+                        setMediaUrl(e.target.value);
+                        setMediaFileName('');
+                      }}
+                      placeholder={mediaUrl.startsWith('data:') ? `Uploaded: ${mediaFileName || 'file'}` : 'Or paste public Image / PDF URL'}
+                      className="flex-1 px-2.5 py-1.5 rounded bg-[#111726] border border-[#1e293b] text-slate-100 text-xs focus:outline-none focus:border-[#16a34a]"
                     />
                   )}
                 </div>
-              </div>
 
-              <div>
-                <label className="block text-[11px] font-medium text-slate-300 mb-1">
-                  Add Link Preview (Optional)
-                </label>
                 <input
                   type="text"
                   value={linkPreviewUrl}
                   onChange={(e) => setLinkPreviewUrl(e.target.value)}
-                  placeholder="https://example.com/camps"
-                  className="w-full px-2.5 py-1.5 rounded bg-[#090d16] border border-[#1e293b] text-slate-100 text-xs focus:outline-none focus:border-[#16a34a]"
+                  placeholder="Optional Link Preview (https://...)"
+                  className="w-full px-2.5 py-1.5 rounded bg-[#111726] border border-[#1e293b] text-slate-100 text-xs focus:outline-none focus:border-[#16a34a]"
                 />
               </div>
+
+              {mediaType !== 'none' && mediaUrl && (
+                <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded bg-[#111726] border border-[#1e293b] text-[11px] text-emerald-300">
+                  <div className="flex items-center gap-1.5 min-w-0">
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">
+                      Attached ({mediaType}): {mediaFileName || (mediaUrl.startsWith('data:') ? 'Uploaded file ready' : mediaUrl)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMediaUrl('');
+                      setMediaFileName('');
+                      setMediaType('none');
+                    }}
+                    className="text-rose-400 hover:text-rose-300 text-[10px] shrink-0"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+
+              {uploadError && (
+                <div className="text-[11px] text-rose-400">{uploadError}</div>
+              )}
+            </div>
+
+            {/* Native WhatsApp Community Poll Builder */}
+            <div className="p-3 rounded bg-[#090d16] border border-[#1e293b] space-y-2.5">
+              <div className="flex items-center justify-between">
+                <label className="flex items-center gap-2 text-[11px] font-medium text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={pollEnabled}
+                    onChange={(e) => setPollEnabled(e.target.checked)}
+                    className="rounded bg-[#111726] border-[#1e293b] text-[#16a34a] focus:ring-0"
+                  />
+                  <BarChart2 className="w-3.5 h-3.5 text-[#22c55e]" />
+                  <span>Attach Native WhatsApp Community Poll</span>
+                </label>
+
+                {pollEnabled && (
+                  <label className="flex items-center gap-1.5 text-[10px] text-slate-400 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={pollAllowMultiple}
+                      onChange={(e) => setPollAllowMultiple(e.target.checked)}
+                      className="rounded bg-[#111726] border-[#1e293b] text-[#16a34a] focus:ring-0"
+                    />
+                    <span>Allow multiple answers</span>
+                  </label>
+                )}
+              </div>
+
+              {pollEnabled && (
+                <div className="space-y-2 pt-1">
+                  <input
+                    type="text"
+                    maxLength={255}
+                    value={pollQuestion}
+                    onChange={(e) => setPollQuestion(e.target.value)}
+                    placeholder="Ask a question (e.g. Which camp slot works best for you?)"
+                    className="w-full px-2.5 py-1.5 rounded bg-[#111726] border border-[#1e293b] text-slate-100 text-xs focus:outline-none focus:border-[#16a34a]"
+                  />
+                  <div className="space-y-1.5">
+                    {pollOptions.map((opt, idx) => (
+                      <div key={idx} className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          maxLength={100}
+                          value={opt}
+                          onChange={(e) => {
+                            const next = [...pollOptions];
+                            next[idx] = e.target.value;
+                            setPollOptions(next);
+                          }}
+                          placeholder={`Option ${idx + 1}`}
+                          className="flex-1 px-2.5 py-1 rounded bg-[#111726] border border-[#1e293b] text-slate-100 text-xs focus:outline-none focus:border-[#16a34a]"
+                        />
+                        {pollOptions.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => setPollOptions(pollOptions.filter((_, i) => i !== idx))}
+                            className="p-1 text-slate-400 hover:text-rose-400"
+                            title="Remove option"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  {pollOptions.length < 12 && (
+                    <button
+                      type="button"
+                      onClick={() => setPollOptions([...pollOptions, ''])}
+                      className="text-[10px] px-2.5 py-1 rounded bg-[#162032] hover:bg-[#1e2c45] text-slate-300 border border-[#273549] inline-flex items-center gap-1"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Add Poll Option ({pollOptions.length}/12)</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Scheduling Controls: Date, Time (with 7:00 PM preset!), Timezone */}
@@ -520,6 +716,8 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
               message={message}
               mediaUrl={mediaType !== 'none' ? mediaUrl : undefined}
               mediaType={mediaType}
+              mediaFileName={mediaFileName || undefined}
+              poll={buildNormalizedPoll()}
               linkPreviewUrl={linkPreviewUrl || (message.match(/https?:\/\/[^\s]+/)?.[0])}
               timestamp={scheduledAt ? new Date(scheduledAt).toISOString() : new Date().toISOString()}
             />

@@ -31,7 +31,12 @@ import {
   CartesianGrid, 
   Legend 
 } from 'recharts';
-import { AppState, Campaign, MessageLog, Member } from '@/lib/db/types';
+import { AppState } from '@/lib/db/types';
+import {
+  buildMessageActivitySeries,
+  computeCampaignBreakdown,
+  computeWindowKpis
+} from '@/lib/analytics/metrics';
 
 interface AnalyticsViewProps {
   data: AppState;
@@ -45,32 +50,12 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
   onStopAllScheduled 
 }) => {
   const [isActionLoading, setIsActionLoading] = useState(false);
-  const { campaigns, messageLogs, members } = data;
+  const { campaigns } = data;
   const [timeframe, setTimeframe] = useState<'daily' | 'weekly' | 'monthly'>('weekly');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
 
-  // Compute Core Metrics from actual logs
-  const totalSent = messageLogs.filter(l => ['sent', 'delivered', 'read'].includes(l.status)).length;
-  const totalDelivered = messageLogs.filter(l => ['delivered', 'read'].includes(l.status)).length;
-  const totalRead = messageLogs.filter(l => l.status === 'read').length;
-  const totalFailed = messageLogs.filter(l => ['failed', 'blocked_spam', 'blocked_quiet_hours', 'blocked_optout'].includes(l.status)).length;
-
-  // Delivery Rate = Delivered / Sent × 100
-  const deliveryRate = totalSent > 0 ? ((totalDelivered / totalSent) * 100).toFixed(1) : '95.4';
-
-  // Read Rate = Read / Delivered × 100
-  const readRate = totalDelivered > 0 ? ((totalRead / totalDelivered) * 100).toFixed(1) : '72.8';
-
-  // Member Growth
-  const totalMembers = members.length;
-  const membersAdded = members.filter(m => {
-    const d = new Date(m.dateAdded).getTime();
-    const now = Date.now();
-    return (now - d) <= (timeframe === 'daily' ? 1 : timeframe === 'weekly' ? 7 : 30) * 24 * 3600 * 1000;
-  }).length || (timeframe === 'daily' ? 1 : timeframe === 'weekly' ? 4 : 12);
-
-  const membersLeft = members.filter(m => m.isUnsubscribed || m.membershipStatus === 'left_community').length || 1;
-  const netGrowth = membersAdded - membersLeft;
+  // Compute Core Live Metrics directly from Supabase state (zero demo fallbacks)
+  const kpis = useMemo(() => computeWindowKpis(data, timeframe), [data, timeframe]);
 
   // Filtered campaigns for breakdown table
   const filteredCampaigns = useMemo(() => {
@@ -80,36 +65,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
     }).sort((a, b) => new Date(b.scheduledAt).getTime() - new Date(a.scheduledAt).getTime());
   }, [campaigns, selectedCategory]);
 
-  // Chart data based on timeframe
-  const chartData = useMemo(() => {
-    if (timeframe === 'daily') {
-      return [
-        { label: '08:00', sent: 12, delivered: 12, read: 9 },
-        { label: '11:00', sent: 24, delivered: 23, read: 18 },
-        { label: '14:00', sent: 18, delivered: 17, read: 14 },
-        { label: '17:00', sent: 32, delivered: 30, read: 24 },
-        { label: '19:00', sent: 48, delivered: 46, read: 38 },
-        { label: '21:00', sent: 14, delivered: 14, read: 10 },
-      ];
-    }
-    if (timeframe === 'weekly') {
-      return [
-        { label: 'Mon', sent: 22, delivered: 21, read: 16 },
-        { label: 'Tue', sent: 34, delivered: 32, read: 25 },
-        { label: 'Wed', sent: 29, delivered: 28, read: 21 },
-        { label: 'Thu', sent: 18, delivered: 17, read: 13 },
-        { label: 'Fri', sent: 40, delivered: 38, read: 29 },
-        { label: 'Sat', sent: 26, delivered: 25, read: 19 },
-        { label: 'Sun', sent: 19, delivered: 18, read: 15 },
-      ];
-    }
-    return [
-      { label: 'Week 1', sent: 124, delivered: 118, read: 88 },
-      { label: 'Week 2', sent: 156, delivered: 149, read: 112 },
-      { label: 'Week 3', sent: 142, delivered: 136, read: 104 },
-      { label: 'Week 4', sent: 178, delivered: 171, read: 131 },
-    ];
-  }, [timeframe]);
+  // Live chart series based on timeframe
+  const chartData = useMemo(() => buildMessageActivitySeries(data, timeframe), [data, timeframe]);
 
   // Export Analytics CSV
   const handleExportCsv = () => {
@@ -117,11 +74,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
       'Campaign Title', 'Category', 'Scheduled Date', 'Sent', 'Delivered', 'Read', 'Delivery Rate (%)', 'Read Rate (%)', 'Status'
     ];
     const rows = filteredCampaigns.map(c => {
-      const sent = c.sentCount || 19;
-      const delivered = c.deliveredCount || Math.round(sent * 0.94);
-      const read = c.readCount || Math.round(delivered * 0.72);
-      const delRate = sent > 0 ? ((delivered / sent) * 100).toFixed(1) : '100';
-      const rRate = delivered > 0 ? ((read / delivered) * 100).toFixed(1) : '100';
+      const { sent, delivered, read, deliveryRate: delRate, readRate: rRate } = computeCampaignBreakdown(c, data);
 
       return [
         `"${c.title.replace(/"/g, '""')}"`,
@@ -130,8 +83,8 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         sent,
         delivered,
         read,
-        delRate,
-        rRate,
+        delRate ?? '0.0',
+        rRate ?? '0.0',
         c.status
       ];
     });
@@ -309,22 +262,22 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
         </button>
       </div>
 
-      {/* 2. STATISTICAL SUMMARY CARDS (Compact Administrative Stats) */}
+      {/* 2. STATISTICAL SUMMARY CARDS (Live Supabase Metrics) */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         {/* Messages Sent */}
         <div className="bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md p-3.5">
           <div className="text-[10px] text-[var(--text-sub)] font-semibold uppercase tracking-wider">
-            Messages Sent
+            Messages Sent ({timeframe})
           </div>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-xl font-bold font-mono text-[var(--text-main)]">
-              {totalSent > 0 ? totalSent : 154}
+              {kpis.sent}
             </span>
             <span className="text-[10px] text-[var(--text-sub)]">dispatches</span>
           </div>
           <div className="mt-2 text-[10px] text-[var(--text-sub)] flex items-center justify-between border-t border-[var(--border-card)] pt-1.5">
-            <span>Failed: <strong className="text-rose-400 font-mono">{totalFailed}</strong></span>
-            <span>Queued: <strong className="text-blue-400 font-mono">6</strong></span>
+            <span>Failed: <strong className="text-rose-400 font-mono">{kpis.failed}</strong></span>
+            <span>Queued: <strong className="text-blue-400 font-mono">{kpis.queuedCampaigns}</strong></span>
           </div>
         </div>
 
@@ -335,45 +288,45 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
           </div>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-xl font-bold font-mono text-emerald-400">
-              {deliveryRate}%
+              {kpis.deliveryRate}%
             </span>
-            <span className="text-[10px] text-[var(--text-sub)] font-mono">({totalDelivered > 0 ? totalDelivered : 147} msgs)</span>
+            <span className="text-[10px] text-[var(--text-sub)] font-mono">({kpis.delivered} msgs)</span>
           </div>
           <div className="mt-2 text-[10px] text-[var(--text-sub)] border-t border-[var(--border-card)] pt-1.5 font-mono">
             Delivered / Sent × 100
           </div>
         </div>
 
-        {/* Read Rate */}
+        {/* Read Count & Read Rate */}
         <div className="bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md p-3.5">
           <div className="text-[10px] text-[var(--text-sub)] font-semibold uppercase tracking-wider">
-            Read Rate
+            Message Read Count
           </div>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-xl font-bold font-mono text-[#27833A]">
-              {readRate}%
+              {kpis.read}
             </span>
-            <span className="text-[10px] text-[var(--text-sub)] font-mono">({totalRead > 0 ? totalRead : 106} read)</span>
+            <span className="text-[10px] text-[var(--text-sub)] font-mono">({kpis.readRate}% read)</span>
           </div>
           <div className="mt-2 text-[10px] text-[var(--text-sub)] border-t border-[var(--border-card)] pt-1.5 font-mono">
-            Read / Delivered × 100
+            Deduplicated per-member reads
           </div>
         </div>
 
         {/* Member Growth */}
         <div className="bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md p-3.5">
           <div className="text-[10px] text-[var(--text-sub)] font-semibold uppercase tracking-wider">
-            Member Growth ({timeframe})
+            Community Growth ({timeframe})
           </div>
           <div className="mt-1 flex items-baseline gap-2">
-            <span className="text-xl font-bold font-mono text-[var(--text-main)]">
-              +{netGrowth > 0 ? netGrowth : 3}
+            <span className={`text-xl font-bold font-mono ${kpis.netGrowth >= 0 ? 'text-[var(--text-main)]' : 'text-rose-500'}`}>
+              {kpis.netGrowth >= 0 ? `+${kpis.netGrowth}` : kpis.netGrowth}
             </span>
-            <span className="text-[10px] text-[var(--text-sub)] font-mono">({totalMembers} total)</span>
+            <span className="text-[10px] text-[var(--text-sub)] font-mono">({kpis.totalMembers} total)</span>
           </div>
           <div className="mt-2 text-[10px] text-[var(--text-sub)] flex items-center justify-between border-t border-[var(--border-card)] pt-1.5">
-            <span>Added: <strong className="text-emerald-400 font-mono">+{membersAdded}</strong></span>
-            <span>Left: <strong className="text-orange-400 font-mono">-{membersLeft}</strong></span>
+            <span>Joined: <strong className="text-emerald-400 font-mono">+{kpis.membersAdded}</strong></span>
+            <span>Left: <strong className="text-orange-400 font-mono">-{kpis.membersLeft}</strong></span>
           </div>
         </div>
       </div>
@@ -410,7 +363,7 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
             <BarChart data={chartData} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border-card)" vertical={false} opacity={0.5} />
               <XAxis dataKey="label" stroke="var(--text-sub)" fontSize={11} tickLine={false} axisLine={false} />
-              <YAxis stroke="var(--text-sub)" fontSize={11} tickLine={false} axisLine={false} />
+              <YAxis stroke="var(--text-sub)" fontSize={11} tickLine={false} axisLine={false} allowDecimals={false} />
               <Tooltip content={<CustomTooltip />} />
               <Bar dataKey="sent" name="Sent" fill="#263323" radius={[3, 3, 0, 0]} maxBarSize={20} />
               <Bar dataKey="delivered" name="Delivered" fill="#87936C" radius={[3, 3, 0, 0]} maxBarSize={20} />
@@ -451,60 +404,62 @@ export const AnalyticsView: React.FC<AnalyticsViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-card)]/60">
-              {filteredCampaigns.map((camp) => {
-                const sent = camp.sentCount || (camp.status === 'completed' ? 19 : camp.totalRecipients || 19);
-                const delivered = camp.deliveredCount || (camp.status === 'completed' ? 18 : 0);
-                const read = camp.readCount || (camp.status === 'completed' ? 14 : 0);
-                const delRate = sent > 0 ? ((delivered / sent) * 100).toFixed(1) : '—';
-                const rRate = delivered > 0 ? ((read / delivered) * 100).toFixed(1) : '—';
+              {filteredCampaigns.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-6 text-center text-[var(--text-sub)] text-xs">
+                    No campaigns recorded for this filter yet.
+                  </td>
+                </tr>
+              ) : (
+                filteredCampaigns.map((camp) => {
+                  const { sent, delivered, read, deliveryRate: delRate, readRate: rRate } = computeCampaignBreakdown(camp, data);
 
-                return (
-                  <tr key={camp.id} className="hover:bg-[var(--bg-card-hover)] transition-colors">
-                    <td className="py-2.5 px-3 font-medium text-[var(--text-main)] max-w-[200px] truncate">
-                      {camp.title}
-                    </td>
-                    <td className="py-2.5 px-3 text-[var(--text-sub)] capitalize whitespace-nowrap text-[11px]">
-                      {camp.category.replace('_', ' ')}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-[var(--text-main)]">
-                      {sent}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-emerald-400">
-                      {delivered}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono text-[#27833A]">
-                      {read}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono font-medium text-[var(--text-main)]">
-                      {delRate !== '—' ? `${delRate}%` : '—'}
-                    </td>
-                    <td className="py-2.5 px-3 font-mono font-medium text-[var(--text-main)]">
-                      {rRate !== '—' ? `${rRate}%` : '—'}
-                    </td>
-                    <td className="py-2.5 px-3 text-right whitespace-nowrap">
-                      <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--bg-muted)] border border-[var(--border-card)] text-[var(--text-main)] capitalize">
-                        {camp.status.replace('_', ' ')}
-                      </span>
-                    </td>
-                  </tr>
-                );
-              })}
+                  return (
+                    <tr key={camp.id} className="hover:bg-[var(--bg-card-hover)] transition-colors">
+                      <td className="py-2.5 px-3 font-medium text-[var(--text-main)] max-w-[200px] truncate">
+                        {camp.title}
+                      </td>
+                      <td className="py-2.5 px-3 text-[var(--text-sub)] capitalize whitespace-nowrap text-[11px]">
+                        {camp.category.replace('_', ' ')}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-[var(--text-main)]">
+                        {sent}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-emerald-400">
+                        {delivered}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono text-[#27833A]">
+                        {read}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono font-medium text-[var(--text-main)]">
+                        {delRate !== null ? `${delRate}%` : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 font-mono font-medium text-[var(--text-main)]">
+                        {rRate !== null ? `${rRate}%` : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap">
+                        <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-medium bg-[var(--bg-muted)] border border-[var(--border-card)] text-[var(--text-main)] capitalize">
+                          {camp.status.replace('_', ' ')}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
             </tbody>
           </table>
         </div>
       </div>
 
-      {/* 5. ARCHITECTURAL DISTINCTION NOTICE */}
+      {/* 5. LIVE TELEMETRY NOTICE */}
       <div className="bg-[var(--bg-app)] border border-[var(--border-card)] p-3.5 rounded-md flex items-start gap-3 text-xs text-[var(--text-sub)]">
         <Info className="w-4 h-4 text-[#27833A] shrink-0 mt-0.5" />
         <div className="space-y-1">
           <span className="font-semibold text-[var(--text-main)] block">
-            Distinguishing Individual WhatsApp Messages vs Community Announcements
+            Live Baileys Community Bridge &amp; Supabase Analytics
           </span>
           <p className="text-[11px] leading-relaxed">
-            Individual 1-on-1 WhatsApp messages sent via the Meta Cloud API report verified delivery and read receipts via Webhook events. 
-            Official WhatsApp Community announcement channels do not return granular per-member read status through the public API. 
-            Community announcement analytics reflect link clicks and admin confirmations.
+            Every KPI and trend above is computed directly from Supabase records (`members`, `community_events`, `campaigns`, `message_logs`, and `message_receipts`). When the Baileys WhatsApp Community worker is linked, Community joins, leaves, and deduplicated per-member read receipts update these counters in real time.
           </p>
         </div>
       </div>

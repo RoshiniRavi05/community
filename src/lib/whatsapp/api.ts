@@ -1,4 +1,4 @@
-import { WhatsAppConfig } from '../db/types';
+import { CampaignPoll, WhatsAppConfig } from '../db/types';
 import {
   isWorkerConfigured,
   sendCommunityViaWorker,
@@ -20,10 +20,11 @@ export async function sendCommunityBroadcast(
   groupJid: string,
   messageText: string,
   mediaUrl?: string,
-  mediaType?: 'image' | 'video' | 'document' | 'none'
+  mediaType?: 'image' | 'video' | 'document' | 'none',
+  options?: { mediaFileName?: string; poll?: CampaignPoll }
 ): Promise<WhatsAppSendResult> {
   if (isWorkerConfigured()) {
-    const res = await sendCommunityViaWorker(groupJid, messageText, mediaUrl, mediaType);
+    const res = await sendCommunityViaWorker(groupJid, messageText, mediaUrl, mediaType, options);
     return {
       ...res,
       via: 'baileys_worker'
@@ -48,13 +49,14 @@ export async function sendWhatsAppMessage(
   messageText: string,
   mediaUrl?: string,
   mediaType?: 'image' | 'video' | 'document' | 'none',
-  config?: WhatsAppConfig
+  config?: WhatsAppConfig,
+  options?: { mediaFileName?: string; poll?: CampaignPoll }
 ): Promise<WhatsAppSendResult> {
   const cleanPhone = recipientPhone.replace(/\D/g, '');
 
   // 1. Prefer live Baileys Worker when configured and not explicitly locked to Cloud API
   if (isWorkerConfigured() && config?.integrationMode !== 'cloud_api') {
-    const workerRes = await sendDirectViaWorker(cleanPhone, messageText, mediaUrl, mediaType);
+    const workerRes = await sendDirectViaWorker(cleanPhone, messageText, mediaUrl, mediaType, options);
     return {
       ...workerRes,
       via: 'baileys_worker'

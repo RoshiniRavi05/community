@@ -65,6 +65,12 @@ export type RecurrenceCadence =
   | 'weekly'        // Every week (7 days interval)
   | 'custom_days';  // Custom N-day interval
 
+export interface CampaignPoll {
+  question: string;
+  options: string[];
+  selectableCount?: number; // 1 = single choice, 0 or >1 = allow multiple answers
+}
+
 export interface Campaign {
   id: string;
   title: string;
@@ -72,6 +78,8 @@ export interface Campaign {
   category: CampaignCategory;
   mediaUrl?: string;
   mediaType?: 'image' | 'video' | 'document' | 'none';
+  mediaFileName?: string;
+  poll?: CampaignPoll;
   linkPreviewUrl?: string;
   targetSegmentId: string; // "all" or specific segment ID
   scheduledAt: string; // ISO 8601

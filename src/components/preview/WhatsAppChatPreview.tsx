@@ -1,13 +1,16 @@
 'use client';
 
 import React from 'react';
-import { formatWhatsAppDate, formatTimeOnly } from '@/lib/utils';
-import { Check, CheckCheck, Phone, Video, MoreVertical, Paperclip, Smile, Mic, Send, ShieldCheck } from 'lucide-react';
+import { formatTimeOnly } from '@/lib/utils';
+import type { CampaignPoll } from '@/lib/db/types';
+import { Check, CheckCheck, Phone, Video, MoreVertical, Paperclip, Smile, Mic, ShieldCheck, FileText, BarChart2 } from 'lucide-react';
 
 interface WhatsAppChatPreviewProps {
   message: string;
   mediaUrl?: string;
   mediaType?: 'image' | 'video' | 'document' | 'none';
+  mediaFileName?: string;
+  poll?: CampaignPoll;
   linkPreviewUrl?: string;
   communityName?: string;
   senderName?: string;
@@ -19,9 +22,11 @@ export const WhatsAppChatPreview: React.FC<WhatsAppChatPreviewProps> = ({
   message,
   mediaUrl,
   mediaType = 'none',
+  mediaFileName,
+  poll,
   linkPreviewUrl,
-  communityName = 'Tech & Camp Community',
-  senderName = 'Community Manager',
+  communityName = 'Dwaragasai Lab Community',
+  senderName = 'Dr. Dwaraga Sai',
   timestamp = new Date().toISOString(),
   status = 'read'
 }) => {
@@ -113,21 +118,84 @@ export const WhatsAppChatPreview: React.FC<WhatsAppChatPreviewProps> = ({
           </div>
 
           {/* Media Attachment if present */}
-          {mediaUrl && mediaType !== 'none' && (
+          {mediaUrl && mediaType === 'image' && (
             <div className="mb-2 rounded-xl overflow-hidden border border-emerald-800/60 bg-black/40">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img 
-                src={mediaUrl} 
-                alt="Attachment preview" 
-                className="w-full h-36 object-cover hover:scale-105 transition-transform duration-300" 
+              <img
+                src={mediaUrl}
+                alt={mediaFileName || 'Image attachment preview'}
+                className="w-full h-36 object-cover hover:scale-105 transition-transform duration-300"
               />
             </div>
           )}
 
+          {mediaUrl && mediaType === 'video' && (
+            <div className="mb-2 rounded-xl overflow-hidden border border-emerald-800/60 bg-black/50 p-3 flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-lg bg-emerald-600/30 flex items-center justify-center shrink-0">
+                <Video className="w-4 h-4 text-emerald-300" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-neutral-100 truncate">
+                  {mediaFileName || 'Attached Video'}
+                </div>
+                <div className="text-[10px] text-emerald-300/80">Video attachment</div>
+              </div>
+            </div>
+          )}
+
+          {mediaUrl && mediaType === 'document' && (
+            <div className="mb-2 rounded-xl border border-emerald-800/60 bg-[#024437] p-2.5 flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-lg bg-rose-500/20 border border-rose-400/30 flex items-center justify-center shrink-0">
+                <FileText className="w-4 h-4 text-rose-300" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="text-xs font-semibold text-neutral-100 truncate">
+                  {mediaFileName || 'document.pdf'}
+                </div>
+                <div className="text-[10px] text-emerald-200/70 uppercase">PDF Document</div>
+              </div>
+            </div>
+          )}
+
           {/* Message Text */}
-          <div className="text-[13px] leading-relaxed break-words whitespace-pre-wrap">
-            {formatText(message)}
-          </div>
+          {(message.trim() || !poll?.question) && (
+            <div className="text-[13px] leading-relaxed break-words whitespace-pre-wrap">
+              {formatText(message)}
+            </div>
+          )}
+
+          {/* Native WhatsApp Poll Preview */}
+          {poll && poll.question?.trim() && poll.options.filter(Boolean).length >= 2 && (
+            <div className="mt-2 rounded-xl bg-[#024437]/90 border border-emerald-500/30 p-2.5 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div className="text-[13px] font-semibold text-white leading-snug">
+                  {poll.question}
+                </div>
+                <BarChart2 className="w-3.5 h-3.5 text-emerald-300 shrink-0 mt-0.5" />
+              </div>
+              <div className="text-[10px] text-emerald-200/70">
+                {poll.selectableCount === 0 ? 'Select one or more' : 'Select one'}
+              </div>
+              <div className="space-y-1.5">
+                {poll.options.filter((o) => o.trim()).map((opt, i) => (
+                  <div key={i} className="flex items-center gap-2 text-xs text-neutral-100">
+                    <span
+                      className={`w-3.5 h-3.5 border border-emerald-300/70 shrink-0 ${
+                        poll.selectableCount === 0 ? 'rounded-xs' : 'rounded-full'
+                      }`}
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="truncate">{opt}</div>
+                      <div className="h-1 mt-1 rounded-full bg-emerald-950/80" />
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="pt-1 border-t border-emerald-500/20 text-center text-[10px] font-medium text-emerald-300">
+                View votes
+              </div>
+            </div>
+          )}
 
           {/* Link Preview Card */}
           {linkPreviewUrl && (

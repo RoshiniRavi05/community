@@ -57,7 +57,11 @@ export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
         targetGroupJid,
         campaign.message,
         campaign.mediaUrl,
-        campaign.mediaType
+        campaign.mediaType,
+        {
+          mediaFileName: campaign.mediaFileName,
+          poll: campaign.poll
+        }
       );
 
       if (communityRes.success) {
@@ -184,7 +188,11 @@ export async function runSchedulerExecution(): Promise<SchedulerRunResult> {
         campaign.message,
         campaign.mediaUrl,
         campaign.mediaType,
-        db.whatsappConfig
+        db.whatsappConfig,
+        {
+          mediaFileName: campaign.mediaFileName,
+          poll: campaign.poll
+        }
       );
 
       if (sendRes.success) {

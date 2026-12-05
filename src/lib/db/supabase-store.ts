@@ -117,7 +117,52 @@ function fromSegment(s: AudienceSegment): DbRow {
   };
 }
 
+const WHATSAPP_META_PREFIX = '<!--WHATSAPP_META:';
+const WHATSAPP_META_REGEX = /\n?<!--WHATSAPP_META:([\s\S]*?)-->$/;
+
+function decodeCampaignMeta(rawNotes?: string | null): {
+  internalNotes?: string;
+  poll?: Campaign['poll'];
+  mediaFileName?: string;
+} {
+  if (!rawNotes) return {};
+  const match = rawNotes.match(WHATSAPP_META_REGEX);
+  if (!match) return { internalNotes: rawNotes };
+
+  const cleanNotes = rawNotes.replace(WHATSAPP_META_REGEX, '').trim() || undefined;
+  try {
+    const parsed = JSON.parse(match[1]) as {
+      poll?: Campaign['poll'];
+      mediaFileName?: string;
+    };
+    return {
+      internalNotes: cleanNotes,
+      poll: parsed.poll,
+      mediaFileName: parsed.mediaFileName
+    };
+  } catch {
+    return { internalNotes: cleanNotes };
+  }
+}
+
+function encodeCampaignMeta(
+  internalNotes?: string,
+  poll?: Campaign['poll'],
+  mediaFileName?: string
+): string | null {
+  const cleanNotes = (internalNotes || '').replace(WHATSAPP_META_REGEX, '').trim();
+  if (!poll && !mediaFileName) {
+    return cleanNotes || null;
+  }
+  const metaJson = JSON.stringify({
+    ...(poll ? { poll } : {}),
+    ...(mediaFileName ? { mediaFileName } : {})
+  });
+  return `${cleanNotes ? `${cleanNotes}\n` : ''}${WHATSAPP_META_PREFIX}${metaJson}-->`;
+}
+
 function toCampaign(r: DbRow): Campaign {
+  const decoded = decodeCampaignMeta(r.internal_notes);
   return {
     id: r.id,
     title: r.title,
@@ -125,6 +170,8 @@ function toCampaign(r: DbRow): Campaign {
     category: r.category,
     mediaUrl: r.media_url ?? undefined,
     mediaType: r.media_type ?? 'none',
+    mediaFileName: decoded.mediaFileName,
+    poll: decoded.poll,
     linkPreviewUrl: r.link_preview_url ?? undefined,
     targetSegmentId: r.target_segment_id || 'seg_all',
     scheduledAt: r.scheduled_at,
@@ -134,7 +181,7 @@ function toCampaign(r: DbRow): Campaign {
     isDoctorApproved: Boolean(r.is_doctor_approved),
     approvedBy: r.approved_by ?? undefined,
     approvedAt: r.approved_at ?? undefined,
-    internalNotes: r.internal_notes ?? undefined,
+    internalNotes: decoded.internalNotes,
     totalRecipients: r.total_recipients ?? 0,
     sentCount: r.sent_count ?? 0,
     deliveredCount: r.delivered_count ?? 0,
@@ -171,7 +218,7 @@ function fromCampaign(c: Campaign): DbRow {
     is_doctor_approved: Boolean(c.isDoctorApproved),
     approved_by: c.approvedBy ?? null,
     approved_at: c.approvedAt ?? null,
-    internal_notes: c.internalNotes ?? null,
+    internal_notes: encodeCampaignMeta(c.internalNotes, c.poll, c.mediaFileName),
     total_recipients: c.totalRecipients ?? 0,
     sent_count: c.sentCount ?? 0,
     delivered_count: c.deliveredCount ?? 0,
