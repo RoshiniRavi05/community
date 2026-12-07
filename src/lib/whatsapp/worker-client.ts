@@ -24,6 +24,9 @@ function getWorkerConfig(): { baseUrl: string; secret: string } | null {
   const baseUrl = (process.env.WORKER_URL || '').trim().replace(/\/+$/, '');
   const secret = (process.env.WORKER_SECRET || '').trim();
   if (!baseUrl) return null;
+  if (!secret && process.env.NODE_ENV === 'production') {
+    throw new Error('WORKER_SECRET environment variable must be configured in production.');
+  }
   return { baseUrl, secret: secret || 'dev-worker-secret' };
 }
 

@@ -3,7 +3,10 @@ import { getDatabase, saveDatabase, logAuditAction } from '@/lib/db/storage';
 import { requireSessionUser } from '@/lib/auth/session';
 import { CampEvent } from '@/lib/db/types';
 
-export async function GET() {
+export async function GET(req: Request) {
+  const auth = await requireSessionUser(req);
+  if ('response' in auth) return auth.response;
+
   const db = await getDatabase();
   return NextResponse.json(db.camps);
 }

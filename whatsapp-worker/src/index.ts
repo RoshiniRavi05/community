@@ -18,7 +18,11 @@ import makeWASocket, {
 dotenv.config();
 
 const PORT = Number(process.env.PORT || 4000);
-const WORKER_SECRET = process.env.WORKER_SECRET || 'dev-worker-secret';
+const RAW_WORKER_SECRET = (process.env.WORKER_SECRET || '').trim();
+if (!RAW_WORKER_SECRET && process.env.NODE_ENV === 'production') {
+  throw new Error('CRITICAL SECURITY ERROR: WORKER_SECRET must be set in production.');
+}
+const WORKER_SECRET = RAW_WORKER_SECRET || 'dev-worker-secret';
 const DASHBOARD_WEBHOOK_URL = process.env.DASHBOARD_WEBHOOK_URL || '';
 const SCHEDULER_CRON_URL = process.env.SCHEDULER_CRON_URL || '';
 const CRON_SECRET = process.env.CRON_SECRET || '';
@@ -252,20 +256,55 @@ interface PollPayload {
   selectableCount?: number;
 }
 
+function isPrivateOrLocalHostname(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  if (lower === 'localhost' || lower.endsWith('.local') || lower === '0.0.0.0') return true;
+  if (lower === '::1' || lower.startsWith('fe80:') || lower.startsWith('fc') || lower.startsWith('fd')) {
+    return true;
+  }
+  const ipv4Match = lower.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (!ipv4Match) return false;
+  const [, a, b] = ipv4Match.map(Number);
+  return (
+    a === 127 ||
+    a === 10 ||
+    a === 0 ||
+    (a === 169 && b === 254) ||
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 168)
+  );
+}
+
 function resolveMediaSource(mediaUrl: string): {
   source: Buffer | { url: string };
   mimeType?: string;
 } {
   if (mediaUrl.startsWith('data:')) {
-    const match = mediaUrl.match(/^data:([^;]+);base64,(.+)$/);
-    if (match) {
-      return {
-        mimeType: match[1],
-        source: Buffer.from(match[2], 'base64')
-      };
+    const match = mediaUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp|gif)|video\/mp4|application\/pdf);base64,([A-Za-z0-9+/=]+)$/);
+    if (!match) {
+      throw new Error('Rejected unsupported or malformed data URI media attachment.');
     }
+    return {
+      mimeType: match[1],
+      source: Buffer.from(match[2], 'base64')
+    };
   }
-  return { source: { url: mediaUrl } };
+
+  let parsed: URL;
+  try {
+    parsed = new URL(mediaUrl);
+  } catch {
+    throw new Error('Invalid media URL: local file paths are not allowed.');
+  }
+
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new Error(`Disallowed media URL protocol: ${parsed.protocol}`);
+  }
+  if (isPrivateOrLocalHostname(parsed.hostname)) {
+    throw new Error(`Blocked media URL pointing to private/internal host: ${parsed.hostname}`);
+  }
+
+  return { source: { url: parsed.toString() } };
 }
 
 function buildMessageContent(

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { SignJWT, jwtVerify } from 'jose';
 import { NextResponse } from 'next/server';
 import { AuthUser, UserRole } from '../db/types';
@@ -5,12 +6,18 @@ import { AuthUser, UserRole } from '../db/types';
 export const SESSION_COOKIE_NAME = 'dwaragasai_session';
 const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
+function safeEqualStrings(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
+
 function getJwtSecretKey(): Uint8Array {
-  const configured = process.env.JWT_SECRET;
+  const configured = (process.env.JWT_SECRET || '').trim();
   if (!configured && process.env.NODE_ENV === 'production') {
-    console.warn('[Auth] JWT_SECRET environment variable is not set; using fallback ephemeral signing key.');
+    throw new Error('CRITICAL SECURITY ERROR: JWT_SECRET environment variable must be configured in production.');
   }
-  const secret = configured || 'dwaragasai-dev-jwt-secret-change-in-production-2026';
+  const secret = configured || 'dwaragasai-dev-jwt-secret-local-only';
   return new TextEncoder().encode(secret);
 }
 
@@ -142,11 +149,11 @@ export async function requireSessionUser(
  * Authorizes either a valid CRON_SECRET bearer/header token OR an authenticated user session.
  */
 export async function authorizeCronOrSession(req: Request): Promise<boolean> {
-  const cronSecret = process.env.CRON_SECRET;
+  const cronSecret = (process.env.CRON_SECRET || '').trim();
   if (cronSecret) {
-    const authHeader = req.headers.get('authorization');
-    const cronHeader = req.headers.get('x-cron-secret');
-    if (authHeader === `Bearer ${cronSecret}` || cronHeader === cronSecret) {
+    const authHeader = req.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() || '';
+    const cronHeader = (req.headers.get('x-cron-secret') || '').trim();
+    if ((authHeader && safeEqualStrings(authHeader, cronSecret)) || (cronHeader && safeEqualStrings(cronHeader, cronSecret))) {
       return true;
     }
   }

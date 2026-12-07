@@ -10,6 +10,9 @@ import {
 } from '@/lib/whatsapp/worker-client';
 
 export async function GET(req: Request) {
+  const auth = await requireSessionUser(req);
+  if ('response' in auth) return auth.response;
+
   const db = await getDatabase();
   const url = new URL(req.url);
   const includeBridge = url.searchParams.get('bridge') === '1';
@@ -21,7 +24,8 @@ export async function GET(req: Request) {
       ...db.whatsappConfig,
       apiAccessToken: db.whatsappConfig.apiAccessToken
         ? '••••••••••••••••' + db.whatsappConfig.apiAccessToken.slice(-4)
-        : ''
+        : '',
+      webhookVerifyToken: db.whatsappConfig.webhookVerifyToken ? '••••••••' : ''
     },
     workerConfigured: isWorkerConfigured(),
     bridgeStatus

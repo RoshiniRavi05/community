@@ -4,6 +4,9 @@ import { requireSessionUser } from '@/lib/auth/session';
 import { Member } from '@/lib/db/types';
 
 export async function GET(req: Request) {
+  const auth = await requireSessionUser(req);
+  if ('response' in auth) return auth.response;
+
   const db = await getDatabase();
   const url = new URL(req.url);
   const search = url.searchParams.get('q')?.toLowerCase() || '';

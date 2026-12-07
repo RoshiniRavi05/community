@@ -2,11 +2,22 @@ import { NextResponse } from 'next/server';
 import { getDatabase, saveDatabase, logAuditAction, getActiveStorageMode } from '@/lib/db/storage';
 import { requireSessionUser } from '@/lib/auth/session';
 
-export async function GET() {
+export async function GET(req: Request) {
+  const auth = await requireSessionUser(req);
+  if ('response' in auth) return auth.response;
+
   const db = await getDatabase();
-  return NextResponse.json(db, {
-    headers: { 'X-Storage-Backend': getActiveStorageMode() }
-  });
+  const maskedConfig = {
+    ...db.whatsappConfig,
+    apiAccessToken: db.whatsappConfig.apiAccessToken
+      ? '••••••••••••••••' + db.whatsappConfig.apiAccessToken.slice(-4)
+      : '',
+    webhookVerifyToken: db.whatsappConfig.webhookVerifyToken ? '••••••••' : ''
+  };
+  return NextResponse.json(
+    { ...db, whatsappConfig: maskedConfig },
+    { headers: { 'X-Storage-Backend': getActiveStorageMode() } }
+  );
 }
 
 export async function POST(req: Request) {

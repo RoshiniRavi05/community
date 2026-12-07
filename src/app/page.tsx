@@ -97,6 +97,7 @@ export default function Home() {
 
   const handleLogout = () => {
     setCurrentUser(null);
+    setData(null);
     try {
       localStorage.removeItem('dwaragasai_user');
     } catch {}
@@ -134,8 +135,14 @@ export default function Home() {
   };
 
   const fetchData = useCallback(async () => {
+    setIsLoading(true);
     try {
-      const res = await fetch('/api/data');
+      const res = await fetch('/api/data', { cache: 'no-store' });
+      if (res.status === 401) {
+        setData(null);
+        setCurrentUser(null);
+        return;
+      }
       if (res.ok) {
         const json = await res.json();
         setData(json);
@@ -148,8 +155,12 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
-    fetchData();
-  }, [fetchData]);
+    if (authChecked && currentUser) {
+      fetchData();
+    } else if (authChecked && !currentUser) {
+      setIsLoading(false);
+    }
+  }, [authChecked, currentUser, fetchData]);
 
   // Scheduler Sweep runner
   const handleTriggerScheduler = async () => {
@@ -569,6 +580,20 @@ export default function Home() {
     setIsComposerOpen(true);
   };
 
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-[var(--bg-app)] flex flex-col items-center justify-center text-[var(--text-sub)] space-y-2 font-sans">
+        <div className="w-6 h-6 border-2 border-[#87936C] border-t-[#263323] rounded-full animate-spin"></div>
+        <p className="text-xs font-medium">Verifying session...</p>
+      </div>
+    );
+  }
+
+  // ── Show Login View if unauthenticated ──
+  if (!currentUser) {
+    return <LoginView onLoginSuccess={handleLoginSuccess} />;
+  }
+
   if (isLoading || !data) {
     return (
       <div className="min-h-screen bg-[var(--bg-app)] flex flex-col items-center justify-center text-[var(--text-sub)] space-y-2 font-sans">
@@ -576,11 +601,6 @@ export default function Home() {
         <p className="text-xs font-medium">Loading Dwaragasai Community Portal...</p>
       </div>
     );
-  }
-
-  // ── Show Login View if unauthenticated ──
-  if (authChecked && !currentUser) {
-    return <LoginView onLoginSuccess={handleLoginSuccess} />;
   }
 
   const unresolvedErrorsCount = data.errors.filter(e => !e.resolved).length;

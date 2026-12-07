@@ -49,6 +49,43 @@ export async function POST(req: Request) {
       mimeType || (inferredMediaType === 'document' ? 'application/pdf' : 'image/png');
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
+
+    // Magic-byte signature check prevents disguised HTML/script uploads
+    const hasValidMagic = (() => {
+      if (buffer.length < 4) return false;
+      if (effectiveMime === 'application/pdf') {
+        return buffer.subarray(0, 5).toString('ascii') === '%PDF-';
+      }
+      if (effectiveMime === 'image/png') {
+        return buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47;
+      }
+      if (effectiveMime === 'image/jpeg' || effectiveMime === 'image/jpg') {
+        return buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+      }
+      if (effectiveMime === 'image/gif') {
+        const hdr = buffer.subarray(0, 4).toString('ascii');
+        return hdr === 'GIF8';
+      }
+      if (effectiveMime === 'image/webp') {
+        return (
+          buffer.length >= 12 &&
+          buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+          buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+        );
+      }
+      if (effectiveMime === 'video/mp4') {
+        return buffer.length >= 8 && buffer.subarray(4, 8).toString('ascii') === 'ftyp';
+      }
+      return false;
+    })();
+
+    if (!hasValidMagic) {
+      return NextResponse.json(
+        { error: 'File contents do not match declared image, PDF, or MP4 signature.' },
+        { status: 400 }
+      );
+    }
+
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
 
     const admin = getSupabaseAdmin();

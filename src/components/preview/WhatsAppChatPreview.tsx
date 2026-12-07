@@ -30,23 +30,59 @@ export const WhatsAppChatPreview: React.FC<WhatsAppChatPreviewProps> = ({
   timestamp = new Date().toISOString(),
   status = 'read'
 }) => {
-  // Format WhatsApp styled text (*bold*, _italic_, ~strike~)
+  const isSafeHref = (url?: string): boolean => {
+    if (!url) return false;
+    try {
+      const parsed = new URL(url);
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+    } catch {
+      return false;
+    }
+  };
+
+  const isSafeMediaSrc = (url?: string): boolean => {
+    if (!url) return false;
+    if (isSafeHref(url)) return true;
+    return /^data:(image\/(png|jpeg|jpg|webp|gif)|video\/mp4|application\/pdf);base64,/i.test(url);
+  };
+
+  // Safe React-node tokenizer for WhatsApp styled text (*bold*, _italic_, ~strike~) — prevents XSS
+  const renderInlineTokens = (line: string): React.ReactNode[] => {
+    const tokens: React.ReactNode[] = [];
+    const regex = /(\*[^*\n]+\*|_[^_\n]+_|~[^~\n]+~)/g;
+    let lastIndex = 0;
+    let match: RegExpExecArray | null;
+    let key = 0;
+
+    while ((match = regex.exec(line)) !== null) {
+      if (match.index > lastIndex) {
+        tokens.push(line.slice(lastIndex, match.index));
+      }
+      const raw = match[0];
+      const inner = raw.slice(1, -1);
+      if (raw.startsWith('*')) {
+        tokens.push(<strong key={key++}>{inner}</strong>);
+      } else if (raw.startsWith('_')) {
+        tokens.push(<em key={key++}>{inner}</em>);
+      } else {
+        tokens.push(<del key={key++}>{inner}</del>);
+      }
+      lastIndex = regex.lastIndex;
+    }
+    if (lastIndex < line.length) {
+      tokens.push(line.slice(lastIndex));
+    }
+    return tokens;
+  };
+
   const formatText = (text: string) => {
     if (!text) return <span className="text-neutral-400 italic">No message text yet...</span>;
 
-    // Split text by lines
-    const lines = text.split('\n');
-    return lines.map((line, idx) => {
-      // Basic bold formatting (*word*)
-      const formattedLine = line.replace(/\*([^*]+)\*/g, '<strong>$1</strong>')
-                                .replace(/_([^_]+)_/g, '<em>$1</em>')
-                                .replace(/~([^~]+)~/g, '<del>$1</del>');
-      return (
-        <span key={idx} className="block min-h-[1.2em]">
-          <span dangerouslySetInnerHTML={{ __html: formattedLine }} />
-        </span>
-      );
-    });
+    return text.split('\n').map((line, idx) => (
+      <span key={idx} className="block min-h-[1.2em]">
+        {renderInlineTokens(line)}
+      </span>
+    ));
   };
 
   return (
@@ -118,7 +154,7 @@ export const WhatsAppChatPreview: React.FC<WhatsAppChatPreviewProps> = ({
           </div>
 
           {/* Media Attachment if present */}
-          {mediaUrl && mediaType === 'image' && (
+          {isSafeMediaSrc(mediaUrl) && mediaType === 'image' && (
             <div className="mb-2 rounded-xl overflow-hidden border border-emerald-800/60 bg-black/40">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -129,7 +165,7 @@ export const WhatsAppChatPreview: React.FC<WhatsAppChatPreviewProps> = ({
             </div>
           )}
 
-          {mediaUrl && mediaType === 'video' && (
+          {isSafeMediaSrc(mediaUrl) && mediaType === 'video' && (
             <div className="mb-2 rounded-xl overflow-hidden border border-emerald-800/60 bg-black/50 p-3 flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-lg bg-emerald-600/30 flex items-center justify-center shrink-0">
                 <Video className="w-4 h-4 text-emerald-300" />
@@ -143,7 +179,7 @@ export const WhatsAppChatPreview: React.FC<WhatsAppChatPreviewProps> = ({
             </div>
           )}
 
-          {mediaUrl && mediaType === 'document' && (
+          {isSafeMediaSrc(mediaUrl) && mediaType === 'document' && (
             <div className="mb-2 rounded-xl border border-emerald-800/60 bg-[#024437] p-2.5 flex items-center gap-2.5">
               <div className="w-9 h-9 rounded-lg bg-rose-500/20 border border-rose-400/30 flex items-center justify-center shrink-0">
                 <FileText className="w-4 h-4 text-rose-300" />
@@ -198,7 +234,7 @@ export const WhatsAppChatPreview: React.FC<WhatsAppChatPreviewProps> = ({
           )}
 
           {/* Link Preview Card */}
-          {linkPreviewUrl && (
+          {isSafeHref(linkPreviewUrl) && linkPreviewUrl && (
             <a 
               href={linkPreviewUrl} 
               target="_blank" 

@@ -4,7 +4,11 @@ import { getDatabase, saveDatabase, logAuditAction } from '@/lib/db/storage';
 import { CommunityEvent, Member, MessageReceipt } from '@/lib/db/types';
 
 function verifyWorkerSecret(req: Request): boolean {
-  const configured = (process.env.WORKER_SECRET || '').trim() || 'dev-worker-secret';
+  const configuredEnv = (process.env.WORKER_SECRET || '').trim();
+  if (!configuredEnv && process.env.NODE_ENV === 'production') {
+    return false;
+  }
+  const configured = configuredEnv || 'dev-worker-secret';
   const provided =
     req.headers.get('x-worker-secret') ||
     req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ||
