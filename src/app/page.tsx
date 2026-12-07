@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Sidebar, ActiveTab } from '@/components/layout/Sidebar';
 import { OverviewView } from '@/components/dashboard/OverviewView';
 import { MembersView } from '@/components/members/MembersView';
@@ -134,8 +134,12 @@ export default function Home() {
     setTimeout(() => setToastMessage(null), 3500);
   };
 
-  const fetchData = useCallback(async () => {
-    setIsLoading(true);
+  const isFetchingRef = useRef(false);
+
+  const fetchData = useCallback(async (silent: boolean = false) => {
+    if (isFetchingRef.current) return;
+    isFetchingRef.current = true;
+    if (!silent) setIsLoading(true);
     try {
       const res = await fetch('/api/data', { cache: 'no-store' });
       if (res.status === 401) {
@@ -148,18 +152,40 @@ export default function Home() {
         setData(json);
       }
     } catch (err) {
-      console.error('Failed to load data:', err);
+      if (!silent) console.error('Failed to load data:', err);
     } finally {
-      setIsLoading(false);
+      isFetchingRef.current = false;
+      if (!silent) setIsLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    if (authChecked && currentUser) {
-      fetchData();
-    } else if (authChecked && !currentUser) {
+    if (!authChecked) return;
+    if (!currentUser) {
       setIsLoading(false);
+      return;
     }
+
+    fetchData(false);
+
+    const POLL_INTERVAL_MS = 15000;
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        fetchData(true);
+      }
+    }, POLL_INTERVAL_MS);
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        fetchData(true);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
   }, [authChecked, currentUser, fetchData]);
 
   // Scheduler Sweep runner
