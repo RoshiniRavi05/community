@@ -23,15 +23,23 @@ if (!RAW_WORKER_SECRET && process.env.NODE_ENV === 'production') {
   throw new Error('CRITICAL SECURITY ERROR: WORKER_SECRET must be set in production.');
 }
 const WORKER_SECRET = RAW_WORKER_SECRET || 'dev-worker-secret';
-const DASHBOARD_WEBHOOK_URL = process.env.DASHBOARD_WEBHOOK_URL || '';
-const SCHEDULER_CRON_URL = process.env.SCHEDULER_CRON_URL || '';
-const CRON_SECRET = process.env.CRON_SECRET || '';
+const DASHBOARD_WEBHOOK_URL = (process.env.DASHBOARD_WEBHOOK_URL || '').trim();
+const SCHEDULER_CRON_URL = (process.env.SCHEDULER_CRON_URL || '').trim();
+const CRON_SECRET = (process.env.CRON_SECRET || '').trim();
 const AUTH_DIR = path.resolve(process.env.AUTH_DIR || './auth_info');
 
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
 const baileysLogger = pino({ level: 'warn' });
 
 type WorkerConnectionStatus = 'connected' | 'qr_ready' | 'disconnected';
+
+interface SchedulerTickerTelemetry {
+  enabled: boolean;
+  targetUrl: string | null;
+  lastTickAt: string | null;
+  lastTickStatus: number | null;
+  lastTickError: string | null;
+}
 
 interface WorkerState {
   status: WorkerConnectionStatus;
@@ -41,6 +49,7 @@ interface WorkerState {
   lastConnectedAt: string | null;
   lastError: string | null;
   reconnectAttempts: number;
+  scheduler: SchedulerTickerTelemetry;
 }
 
 const state: WorkerState = {
@@ -50,7 +59,14 @@ const state: WorkerState = {
   pushName: null,
   lastConnectedAt: null,
   lastError: null,
-  reconnectAttempts: 0
+  reconnectAttempts: 0,
+  scheduler: {
+    enabled: Boolean(SCHEDULER_CRON_URL && CRON_SECRET),
+    targetUrl: SCHEDULER_CRON_URL || null,
+    lastTickAt: null,
+    lastTickStatus: null,
+    lastTickError: null
+  }
 };
 
 let sock: WASocket | null = null;
@@ -418,7 +434,8 @@ app.get('/health', (_req: Request, res: Response) => {
   res.json({
     ok: true,
     status: state.status,
-    uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000)
+    uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
+    scheduler: state.scheduler
   });
 });
 
@@ -429,7 +446,8 @@ app.get('/status', authenticateWorker, (_req: Request, res: Response) => {
     phoneNumber: state.phoneNumber,
     pushName: state.pushName,
     lastConnectedAt: state.lastConnectedAt,
-    lastError: state.lastError
+    lastError: state.lastError,
+    scheduler: state.scheduler
   });
 });
 
@@ -574,12 +592,14 @@ app.post('/reconnect', authenticateWorker, async (_req: Request, res: Response) 
 
 function startSchedulerTicker() {
   if (!SCHEDULER_CRON_URL || !CRON_SECRET) {
-    logger.info('Auto-scheduler ticker disabled (SCHEDULER_CRON_URL or CRON_SECRET not set).');
+    state.scheduler.enabled = false;
+    state.scheduler.lastTickError = 'SCHEDULER_CRON_URL or CRON_SECRET not set';
+    logger.warn('Auto-scheduler ticker disabled (SCHEDULER_CRON_URL or CRON_SECRET not set).');
     return;
   }
 
-  logger.info({ intervalSec: 15, target: SCHEDULER_CRON_URL }, 'Starting 15-second auto-scheduler ticker');
-  setInterval(async () => {
+  const runTick = async () => {
+    state.scheduler.lastTickAt = new Date().toISOString();
     try {
       const res = await fetch(SCHEDULER_CRON_URL, {
         method: 'POST',
@@ -588,18 +608,28 @@ function startSchedulerTicker() {
           'Content-Type': 'application/json'
         }
       });
+      state.scheduler.lastTickStatus = res.status;
       if (!res.ok) {
+        const bodyText = await res.text().catch(() => '');
+        state.scheduler.lastTickError = `HTTP ${res.status}${bodyText ? `: ${bodyText.slice(0, 120)}` : ''}`;
         logger.warn({ status: res.status }, 'Auto-scheduler tick returned non-200');
       } else {
+        state.scheduler.lastTickError = null;
         const data = (await res.json()) as { processedCampaigns?: number; details?: string[] };
         if (data.processedCampaigns && data.processedCampaigns > 0) {
           logger.info({ processed: data.processedCampaigns, details: data.details }, 'Auto-scheduler dispatched due campaign(s)');
         }
       }
     } catch (err) {
+      state.scheduler.lastTickStatus = null;
+      state.scheduler.lastTickError = (err as Error).message;
       logger.warn({ err: (err as Error).message }, 'Auto-scheduler tick failed');
     }
-  }, 15 * 1000);
+  };
+
+  logger.info({ intervalSec: 15, target: SCHEDULER_CRON_URL }, 'Starting 15-second auto-scheduler ticker');
+  setTimeout(runTick, 3000);
+  setInterval(runTick, 15 * 1000);
 }
 
 app.listen(PORT, () => {

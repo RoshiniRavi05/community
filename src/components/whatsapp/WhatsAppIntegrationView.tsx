@@ -26,6 +26,13 @@ interface WorkerBridgeState {
   pushName?: string | null;
   lastConnectedAt?: string | null;
   lastError?: string | null;
+  scheduler?: {
+    enabled: boolean;
+    targetUrl?: string | null;
+    lastTickAt?: string | null;
+    lastTickStatus?: number | null;
+    lastTickError?: string | null;
+  };
 }
 
 interface WorkerGroupItem {
@@ -499,6 +506,29 @@ export const WhatsAppIntegrationView: React.FC<WhatsAppIntegrationViewProps> = (
                           {bridgeState.pushName || 'Clinic Desk'} • {bridgeState.phoneNumber || 'Connected'}
                         </div>
                       </div>
+                      {bridgeState.scheduler && (
+                        <div
+                          className={`w-full mt-2 px-2.5 py-1.5 rounded border text-[10px] font-mono text-left ${
+                            !bridgeState.scheduler.enabled || bridgeState.scheduler.lastTickError
+                              ? 'bg-rose-500/10 border-rose-500/30 text-rose-600 dark:text-rose-300'
+                              : 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
+                          }`}
+                        >
+                          <div>
+                            Auto-Scheduler (15s):{' '}
+                            {!bridgeState.scheduler.enabled
+                              ? 'DISABLED (Set SCHEDULER_CRON_URL & CRON_SECRET on worker)'
+                              : bridgeState.scheduler.lastTickStatus === 200
+                              ? 'ACTIVE (HTTP 200)'
+                              : bridgeState.scheduler.lastTickError || 'Waiting for first tick...'}
+                          </div>
+                          {bridgeState.scheduler.targetUrl && (
+                            <div className="truncate opacity-80 mt-0.5">
+                              Target: {bridgeState.scheduler.targetUrl}
+                            </div>
+                          )}
+                        </div>
+                      )}
                     </>
                   ) : bridgeState.qrDataUrl ? (
                     <>

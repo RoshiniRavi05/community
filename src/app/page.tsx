@@ -135,6 +135,37 @@ export default function Home() {
   };
 
   const isFetchingRef = useRef(false);
+  const isAutoSweepingRef = useRef(false);
+
+  const runDueSchedulerIfNeeded = useCallback(async (loadedState: AppState): Promise<boolean> => {
+    if (isAutoSweepingRef.current || loadedState.antiSpamSettings?.emergencyPauseActive) {
+      return false;
+    }
+    const nowMs = Date.now();
+    const hasDueApproved = loadedState.campaigns?.some(
+      (c) =>
+        c.status === 'scheduled' &&
+        Boolean(c.isDoctorApproved) &&
+        new Date(c.scheduledAt).getTime() <= nowMs
+    );
+    if (!hasDueApproved) return false;
+
+    isAutoSweepingRef.current = true;
+    try {
+      const schedRes = await fetch('/api/scheduler', { method: 'POST' });
+      if (!schedRes.ok) return false;
+      const schedJson = await schedRes.json();
+      if (schedJson.processedCampaigns > 0 && schedJson.totalMessagesSent > 0) {
+        showToast(`✓ Scheduled broadcast auto-dispatched (${schedJson.totalMessagesSent} sent).`);
+        return true;
+      }
+      return schedJson.processedCampaigns > 0;
+    } catch {
+      return false;
+    } finally {
+      isAutoSweepingRef.current = false;
+    }
+  }, []);
 
   const fetchData = useCallback(async (silent: boolean = false) => {
     if (isFetchingRef.current) return;
@@ -148,8 +179,15 @@ export default function Home() {
         return;
       }
       if (res.ok) {
-        const json = await res.json();
+        const json: AppState = await res.json();
         setData(json);
+        const dispatched = await runDueSchedulerIfNeeded(json);
+        if (dispatched) {
+          const refreshRes = await fetch('/api/data', { cache: 'no-store' });
+          if (refreshRes.ok) {
+            setData(await refreshRes.json());
+          }
+        }
       }
     } catch (err) {
       if (!silent) console.error('Failed to load data:', err);
@@ -157,7 +195,7 @@ export default function Home() {
       isFetchingRef.current = false;
       if (!silent) setIsLoading(false);
     }
-  }, []);
+  }, [runDueSchedulerIfNeeded]);
 
   useEffect(() => {
     if (!authChecked) return;

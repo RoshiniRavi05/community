@@ -1,5 +1,13 @@
 import type { CampaignPoll } from '@/lib/db/types';
 
+export interface WorkerSchedulerTelemetry {
+  enabled: boolean;
+  targetUrl?: string | null;
+  lastTickAt?: string | null;
+  lastTickStatus?: number | null;
+  lastTickError?: string | null;
+}
+
 export interface WorkerStatusPayload {
   configured: boolean;
   status: 'connected' | 'qr_ready' | 'disconnected';
@@ -8,6 +16,7 @@ export interface WorkerStatusPayload {
   pushName?: string | null;
   lastConnectedAt?: string | null;
   lastError?: string | null;
+  scheduler?: WorkerSchedulerTelemetry;
 }
 
 export interface WorkerGroupSummary {

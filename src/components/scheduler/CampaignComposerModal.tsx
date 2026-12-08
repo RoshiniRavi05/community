@@ -908,32 +908,64 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
                     />
                   </div>
 
-                  {/* Preset Pills */}
-                  <div className="flex items-center gap-1.5 flex-wrap">
-                    <span className="text-[10px] text-slate-400">Presets:</span>
-                    {[
-                      { label: '9:00 AM', h: 9, m: 0 },
-                      { label: '1:00 PM', h: 13, m: 0 },
-                      { label: '5:00 PM', h: 17, m: 0 },
-                      { label: '7:00 PM', h: 19, m: 0 }
-                    ].map(p => (
-                      <button
-                        key={p.label}
-                        type="button"
-                        onClick={() => {
-                          const d = new Date(scheduledAt || Date.now());
-                          d.setHours(p.h, p.m, 0, 0);
-                          setScheduledAt(toLocalISOString(d));
-                        }}
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono border transition ${
-                          scheduledAt && Number(scheduledAt.slice(11, 13)) === p.h && Number(scheduledAt.slice(14, 16)) === p.m
-                            ? 'bg-[#16a34a] text-white border-[#16a34a]'
-                            : 'bg-[#162032] text-slate-300 border-[#273549] hover:text-white'
-                        }`}
-                      >
-                        {p.label}
-                      </button>
-                    ))}
+                  {/* Quick Schedule & Time Presets */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[10px] text-slate-400">Quick:</span>
+                      {[
+                        { label: 'In 1 Min', addMins: 1 },
+                        { label: 'In 3 Mins', addMins: 3 },
+                        { label: 'Today 9 AM', todayHour: 9 },
+                        { label: 'Tomorrow 7 PM', tomorrowHour: 19 }
+                      ].map(q => (
+                        <button
+                          key={q.label}
+                          type="button"
+                          onClick={() => {
+                            const d = new Date();
+                            if (q.addMins) {
+                              d.setMinutes(d.getMinutes() + q.addMins, 0, 0);
+                            } else if (q.todayHour !== undefined) {
+                              d.setHours(q.todayHour, 0, 0, 0);
+                            } else if (q.tomorrowHour !== undefined) {
+                              d.setDate(d.getDate() + 1);
+                              d.setHours(q.tomorrowHour, 0, 0, 0);
+                            }
+                            setScheduledAt(toLocalISOString(d));
+                            setCalViewDate(new Date(d.getFullYear(), d.getMonth(), 1));
+                          }}
+                          className="px-2 py-0.5 rounded text-[10px] font-mono border bg-[#16a34a]/15 text-[#4ade80] border-[#16a34a]/40 hover:bg-[#16a34a]/30 transition"
+                        >
+                          {q.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[10px] text-slate-400">Time:</span>
+                      {[
+                        { label: '9:00 AM', h: 9, m: 0 },
+                        { label: '1:00 PM', h: 13, m: 0 },
+                        { label: '5:00 PM', h: 17, m: 0 },
+                        { label: '7:00 PM', h: 19, m: 0 }
+                      ].map(p => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => {
+                            const d = new Date(scheduledAt || Date.now());
+                            d.setHours(p.h, p.m, 0, 0);
+                            setScheduledAt(toLocalISOString(d));
+                          }}
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono border transition ${
+                            scheduledAt && Number(scheduledAt.slice(11, 13)) === p.h && Number(scheduledAt.slice(14, 16)) === p.m
+                              ? 'bg-[#16a34a] text-white border-[#16a34a]'
+                              : 'bg-[#162032] text-slate-300 border-[#273549] hover:text-white'
+                          }`}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
