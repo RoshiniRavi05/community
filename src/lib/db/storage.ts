@@ -1,7 +1,14 @@
 import fs from 'fs';
 import path from 'path';
 import { AppState, Member, Campaign, MessageLog, AudienceSegment, SocialMediaPost, CampEvent, DiscountOffer, AutomationError, AntiSpamSettings, WhatsAppConfig, WhatsAppCommunityGroup, AuditLog, CareAlarm } from './types';
-import { isSupabaseStoreAvailable, loadStateFromSupabase, saveStateToSupabase, insertAuditLogSupabase } from './supabase-store';
+import {
+  isSupabaseStoreAvailable,
+  loadStateFromSupabase,
+  saveStateToSupabase,
+  insertAuditLogSupabase,
+  claimCampaignSupabase,
+  persistCampaignDispatchSupabase
+} from './supabase-store';
 
 const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY);
 const DATA_DIR = IS_SERVERLESS ? path.join('/tmp', '.data') : path.join(process.cwd(), '.data');
@@ -1461,6 +1468,69 @@ export async function logAuditAction(
     if (db.auditLogs.length > 200) {
       db.auditLogs = db.auditLogs.slice(0, 200);
     }
+  }
+  saveLocalDatabase(db);
+}
+
+/**
+ * Atomically claims a Doctor-approved campaign so it can only ever be dispatched once.
+ */
+export async function claimCampaignForDispatch(
+  campaignId: string,
+  allowedStatuses: string[] = ['scheduled'],
+  scheduledAtOverride?: string
+): Promise<boolean> {
+  if (isSupabaseStoreAvailable() && supabaseSchemaReady) {
+    try {
+      return await claimCampaignSupabase(campaignId, allowedStatuses, scheduledAtOverride);
+    } catch (err) {
+      console.warn('[Storage] Supabase atomic claim failed; falling back to local lock:', err);
+      supabaseSchemaReady = false;
+    }
+  }
+
+  const db = getLocalDatabase();
+  const target = db.campaigns.find(c => c.id === campaignId);
+  if (!target || !target.isDoctorApproved || !allowedStatuses.includes(target.status)) {
+    return false;
+  }
+  target.status = 'processing';
+  if (scheduledAtOverride) {
+    target.scheduledAt = scheduledAtOverride;
+    target.requiresApproval = false;
+  }
+  target.updatedAt = new Date().toISOString();
+  saveLocalDatabase(db);
+  return true;
+}
+
+/**
+ * Persists a single campaign dispatch result without touching other campaigns in the table.
+ */
+export async function persistCampaignDispatch(
+  campaign: Campaign,
+  newLogs: MessageLog[],
+  newErrors: AutomationError[],
+  updatedMembers: Member[] = []
+): Promise<void> {
+  if (isSupabaseStoreAvailable() && supabaseSchemaReady) {
+    try {
+      await persistCampaignDispatchSupabase(campaign, newLogs, newErrors, updatedMembers);
+      return;
+    } catch (err) {
+      console.warn('[Storage] Supabase campaign dispatch persist failed; falling back to local JSON:', err);
+      supabaseSchemaReady = false;
+    }
+  }
+
+  const db = getLocalDatabase();
+  const idx = db.campaigns.findIndex(c => c.id === campaign.id);
+  if (idx >= 0) db.campaigns[idx] = campaign;
+  if (newLogs.length > 0) db.messageLogs.unshift(...newLogs);
+  if (newErrors.length > 0) db.errors.unshift(...newErrors);
+  for (const m of updatedMembers) {
+    const mIdx = db.members.findIndex(existing => existing.id === m.id);
+    if (mIdx >= 0) db.members[mIdx] = m;
   }
   saveLocalDatabase(db);
 }

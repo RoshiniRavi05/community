@@ -64,6 +64,17 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
   const [previewCampaign, setPreviewCampaign] = useState<Campaign | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = useState(false);
+  const [busyCampaignId, setBusyCampaignId] = useState<string | null>(null);
+
+  const runRowAction = async (campaignId: string, fn: (id: string) => Promise<void>) => {
+    if (busyCampaignId) return;
+    setBusyCampaignId(campaignId);
+    try {
+      await fn(campaignId);
+    } finally {
+      setBusyCampaignId(null);
+    }
+  };
 
   const isDoctor = currentUser?.role === 'doctor';
   const isManager = currentUser?.role === 'manager' || currentUser?.role === 'developer';
@@ -431,15 +442,16 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
                             {/* Slot for Role Primary Action Button (Fixed 100px width for alignment) */}
                             <div className="w-[100px] flex justify-end shrink-0">
                               {/* 1. DOCTOR ROLE ACTION */}
-                              {isDoctor && (
+                                {isDoctor && (
                                 (camp.status === 'pending_approval' || (camp.status === 'scheduled' && !isCampDoctorApproved)) ? (
                                   <button
-                                    onClick={() => onApproveCampaign(camp.id)}
+                                    disabled={busyCampaignId === camp.id}
+                                    onClick={() => runRowAction(camp.id, onApproveCampaign)}
                                     title="Doctor Authority: Approve this broadcast for dispatch"
-                                    className="w-full h-7 rounded-md bg-[#27833A] hover:bg-[#1f682e] text-white text-[11px] font-semibold transition shadow-xs flex items-center justify-center gap-1 cursor-pointer"
+                                    className="w-full h-7 rounded-md bg-[#27833A] hover:bg-[#1f682e] disabled:opacity-50 text-white text-[11px] font-semibold transition shadow-xs flex items-center justify-center gap-1 cursor-pointer disabled:cursor-wait"
                                   >
                                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                                    <span>Approve</span>
+                                    <span>{busyCampaignId === camp.id ? 'Approving...' : 'Approve'}</span>
                                   </button>
                                 ) : (camp.status === 'scheduled' && isCampDoctorApproved) ? (
                                   <span
@@ -457,12 +469,13 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
                                 (camp.status === 'pending_approval' || camp.status === 'scheduled' || camp.status === 'draft') ? (
                                   isCampDoctorApproved ? (
                                     <button
-                                      onClick={() => onSendNow(camp.id)}
+                                      disabled={busyCampaignId === camp.id}
+                                      onClick={() => runRowAction(camp.id, onSendNow)}
                                       title="Doctor Approved: Click to dispatch now"
-                                      className="w-full h-7 rounded-md bg-[#87936C] hover:bg-[#77835c] text-white text-[11px] font-semibold transition shadow-xs flex items-center justify-center gap-1 cursor-pointer"
+                                      className="w-full h-7 rounded-md bg-[#87936C] hover:bg-[#77835c] disabled:opacity-50 text-white text-[11px] font-semibold transition shadow-xs flex items-center justify-center gap-1 cursor-pointer disabled:cursor-wait"
                                     >
                                       <Send className="w-3.5 h-3.5 shrink-0" />
-                                      <span>Send Now</span>
+                                      <span>{busyCampaignId === camp.id ? 'Sending...' : 'Send Now'}</span>
                                     </button>
                                   ) : (
                                     <button
@@ -481,19 +494,21 @@ export const SchedulerView: React.FC<SchedulerViewProps> = ({
                               {!isDoctor && !isManager && (
                                 camp.status === 'pending_approval' ? (
                                   <button
-                                    onClick={() => onApproveCampaign(camp.id)}
+                                    disabled={busyCampaignId === camp.id}
+                                    onClick={() => runRowAction(camp.id, onApproveCampaign)}
                                     title="Approve Campaign"
-                                    className="w-full h-7 rounded-md bg-[#27833A] hover:bg-[#1f682e] text-white text-[11px] font-semibold transition shadow-xs flex items-center justify-center gap-1"
+                                    className="w-full h-7 rounded-md bg-[#27833A] hover:bg-[#1f682e] disabled:opacity-50 text-white text-[11px] font-semibold transition shadow-xs flex items-center justify-center gap-1"
                                   >
-                                    Approve
+                                    {busyCampaignId === camp.id ? 'Approving...' : 'Approve'}
                                   </button>
                                 ) : (camp.status === 'scheduled' || camp.status === 'draft') ? (
                                   <button
-                                    onClick={() => onSendNow(camp.id)}
+                                    disabled={busyCampaignId === camp.id}
+                                    onClick={() => runRowAction(camp.id, onSendNow)}
                                     title="Dispatch Message Now"
-                                    className="w-full h-7 rounded-md bg-[#87936C] hover:bg-[#77835c] text-white text-[11px] font-semibold transition shadow-xs flex items-center justify-center gap-1"
+                                    className="w-full h-7 rounded-md bg-[#87936C] hover:bg-[#77835c] disabled:opacity-50 text-white text-[11px] font-semibold transition shadow-xs flex items-center justify-center gap-1"
                                   >
-                                    Send Now
+                                    {busyCampaignId === camp.id ? 'Sending...' : 'Send Now'}
                                   </button>
                                 ) : null
                               )}

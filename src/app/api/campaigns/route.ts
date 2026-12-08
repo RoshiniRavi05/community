@@ -210,14 +210,21 @@ export async function POST(req: Request) {
         );
       }
 
-      // Move scheduled time to right now so scheduler picks it up immediately
-      target.scheduledAt = new Date().toISOString();
-      target.status = 'scheduled';
-      target.requiresApproval = false;
-      await saveDatabase(db);
+      if (target.status === 'processing' || target.status === 'completed') {
+        return NextResponse.json(
+          { error: 'This broadcast has already been sent or is currently dispatching.' },
+          { status: 409 }
+        );
+      }
 
-      const { runSchedulerExecution } = await import('@/lib/scheduler/engine');
-      const execResult = await runSchedulerExecution();
+      const { executeCampaignNow } = await import('@/lib/scheduler/engine');
+      const execResult = await executeCampaignNow(campaignId);
+      if (execResult.processedCampaigns === 0) {
+        return NextResponse.json(
+          { error: execResult.details[0] || 'Broadcast already claimed by another worker.' },
+          { status: 409 }
+        );
+      }
 
       await logAuditAction(
         actorName,

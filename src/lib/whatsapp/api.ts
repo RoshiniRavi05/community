@@ -21,7 +21,7 @@ export async function sendCommunityBroadcast(
   messageText: string,
   mediaUrl?: string,
   mediaType?: 'image' | 'video' | 'document' | 'none',
-  options?: { mediaFileName?: string; poll?: CampaignPoll }
+  options?: { mediaFileName?: string; poll?: CampaignPoll; campaignId?: string }
 ): Promise<WhatsAppSendResult> {
   if (isWorkerConfigured()) {
     const res = await sendCommunityViaWorker(groupJid, messageText, mediaUrl, mediaType, options);

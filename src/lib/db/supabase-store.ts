@@ -824,3 +824,59 @@ export async function insertAuditLogSupabase(log: AuditLog): Promise<void> {
   if (!client) return;
   await upsertTable(client, 'audit_logs', [fromAuditLog(log)]);
 }
+
+/**
+ * Atomically claims a Doctor-approved campaign for dispatch using a conditional SQL update.
+ * Prevents concurrent scheduler ticks or double clicks from dispatching the same campaign twice.
+ */
+export async function claimCampaignSupabase(
+  campaignId: string,
+  allowedStatuses: string[] = ['scheduled'],
+  scheduledAtOverride?: string
+): Promise<boolean> {
+  const client = getSupabaseAdmin();
+  if (!client) return false;
+
+  const updatePayload: Record<string, unknown> = {
+    status: 'processing',
+    updated_at: new Date().toISOString()
+  };
+  if (scheduledAtOverride) {
+    updatePayload.scheduled_at = scheduledAtOverride;
+    updatePayload.requires_approval = false;
+  }
+
+  const { data, error } = await client
+    .from('campaigns')
+    .update(updatePayload)
+    .eq('id', campaignId)
+    .eq('is_doctor_approved', true)
+    .in('status', allowedStatuses)
+    .select('id');
+
+  if (error) {
+    throw new Error(`Supabase atomic claim failed: ${error.message}`);
+  }
+  return Boolean(data && data.length === 1);
+}
+
+/**
+ * Saves only a single campaign outcome plus its newly generated logs/errors
+ * without overwriting concurrent updates to other campaigns.
+ */
+export async function persistCampaignDispatchSupabase(
+  campaign: Campaign,
+  newLogs: MessageLog[],
+  newErrors: AutomationError[],
+  updatedMembers: Member[] = []
+): Promise<void> {
+  const client = getSupabaseAdmin();
+  if (!client) return;
+
+  await Promise.all([
+    upsertTable(client, 'campaigns', [fromCampaign(campaign)]),
+    newLogs.length > 0 ? upsertTable(client, 'message_logs', newLogs.map(fromMessageLog)) : Promise.resolve(),
+    newErrors.length > 0 ? upsertTable(client, 'automation_errors', newErrors.map(fromAutomationError)) : Promise.resolve(),
+    updatedMembers.length > 0 ? upsertTable(client, 'members', updatedMembers.map(fromMember)) : Promise.resolve()
+  ]);
+}

@@ -103,7 +103,7 @@ export async function sendCommunityViaWorker(
   message: string,
   mediaUrl?: string,
   mediaType?: 'image' | 'video' | 'document' | 'none',
-  options?: { mediaFileName?: string; poll?: CampaignPoll }
+  options?: { mediaFileName?: string; poll?: CampaignPoll; campaignId?: string }
 ): Promise<{ success: boolean; messageId?: string; error?: string }> {
   try {
     const data = await callWorker<{ success: boolean; messageId: string }>('/send-community', {
@@ -114,7 +114,8 @@ export async function sendCommunityViaWorker(
         mediaUrl,
         mediaType,
         mediaFileName: options?.mediaFileName,
-        poll: options?.poll
+        poll: options?.poll,
+        campaignId: options?.campaignId
       }
     });
     return { success: true, messageId: data.messageId };

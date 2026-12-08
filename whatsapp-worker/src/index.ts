@@ -458,15 +458,19 @@ app.get('/groups', authenticateWorker, async (_req: Request, res: Response) => {
   }
 });
 
+const recentCampaignDispatches = new Map<string, { messageId: string; sentAt: number }>();
+const CAMPAIGN_DEDUP_TTL_MS = 2 * 60 * 1000; // 2 minutes
+
 app.post('/send-community', authenticateWorker, async (req: Request, res: Response) => {
   try {
-    const { groupJid, message = '', mediaUrl, mediaType, mediaFileName, poll } = req.body as {
+    const { groupJid, message = '', mediaUrl, mediaType, mediaFileName, poll, campaignId } = req.body as {
       groupJid?: string;
       message?: string;
       mediaUrl?: string;
       mediaType?: 'image' | 'video' | 'document' | 'none';
       mediaFileName?: string;
       poll?: PollPayload;
+      campaignId?: string;
     };
 
     if (!groupJid || !groupJid.endsWith('@g.us')) {
@@ -480,8 +484,31 @@ app.post('/send-community', authenticateWorker, async (req: Request, res: Respon
       return;
     }
 
-    const result = await sendToJid(groupJid, message, mediaUrl, mediaType, { mediaFileName, poll });
-    res.json(result);
+    const now = Date.now();
+    for (const [key, val] of recentCampaignDispatches.entries()) {
+      if (now - val.sentAt > CAMPAIGN_DEDUP_TTL_MS) recentCampaignDispatches.delete(key);
+    }
+    if (campaignId) {
+      const existing = recentCampaignDispatches.get(campaignId);
+      if (existing && now - existing.sentAt <= CAMPAIGN_DEDUP_TTL_MS) {
+        logger.warn({ campaignId, messageId: existing.messageId }, 'Blocked duplicate community send within idempotency window');
+        res.json({ success: true, messageId: existing.messageId, targetJid: groupJid, deduplicated: true });
+        return;
+      }
+      // Reserve key before async send to stop overlapping in-flight requests
+      recentCampaignDispatches.set(campaignId, { messageId: `pending_${campaignId}`, sentAt: now });
+    }
+
+    try {
+      const result = await sendToJid(groupJid, message, mediaUrl, mediaType, { mediaFileName, poll });
+      if (campaignId && result.messageId) {
+        recentCampaignDispatches.set(campaignId, { messageId: result.messageId, sentAt: Date.now() });
+      }
+      res.json(result);
+    } catch (sendErr) {
+      if (campaignId) recentCampaignDispatches.delete(campaignId);
+      throw sendErr;
+    }
   } catch (err) {
     res.status(500).json({ success: false, error: (err as Error).message });
   }
