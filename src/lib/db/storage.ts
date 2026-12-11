@@ -1124,13 +1124,13 @@ const INITIAL_ERRORS: AutomationError[] = [
 ];
 
 const INITIAL_SETTINGS: AntiSpamSettings = {
-  maxPromotionalPerDay: 1,
-  maxPromotionalPerWeek: 2,
-  minIntervalHours: 48,
+  maxPromotionalPerDay: 5,
+  maxPromotionalPerWeek: 20,
+  minIntervalHours: 0,
   quietHoursEnabled: true,
   quietHoursStart: '21:00',
   quietHoursEnd: '08:00',
-  allowedSendDays: [1, 2, 3, 4, 5, 6], // Mon-Sat
+  allowedSendDays: [0, 1, 2, 3, 4, 5, 6], // All 7 days allowed for promotional & clinic alerts
   duplicatePreventionHours: 48,
   optOutKeywords: ['STOP', 'UNSUBSCRIBE', 'CANCEL', 'END', 'OPTOUT'],
   emergencyPauseActive: false

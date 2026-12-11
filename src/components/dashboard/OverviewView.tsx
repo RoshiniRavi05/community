@@ -265,7 +265,8 @@ export const OverviewView: React.FC<OverviewViewProps> = ({
 
           {/* Notification Bell */}
           <button
-            onClick={() => onNavigateToTab('settings')}
+            onClick={() => onNavigateToTab('notifications')}
+            title="View real-time community notifications & read receipts"
             className="w-9 h-9 rounded-full border border-[var(--soft-border)] bg-[var(--white)] flex items-center justify-center text-[var(--dark-text)] hover:bg-[var(--bg-muted)] transition relative shadow-xs"
           >
             <Bell className="w-4 h-4" />

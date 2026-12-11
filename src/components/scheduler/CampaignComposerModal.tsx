@@ -62,8 +62,8 @@ const TEMPLATES: Record<CampaignCategory, { label: string; text: string; mediaTy
     sampleMedia: 'https://images.unsplash.com/photo-1618005182384-a83a8bd57fbe?w=800&auto=format&fit=crop&q=80'
   },
   discount_offer: {
-    label: 'Camp Discount Perk',
-    text: "*Community Perk: 20% Health Workshop Waiver*\n\nExclusive concession voucher for Tiruppur community members.\n\nCode: TIRUPPUR20\n\nClaim here: https://example.com/perks\n\nReply STOP to opt out.",
+    label: 'Promotional Offer',
+    text: "*Special Community Promotion: Limited-Time Clinic Offer*\n\nExclusive wellness & diagnostic perk for our community members.\n\nUse Code: CLINIC20\n\nBook or claim here: https://example.com/offers\n\nReply STOP to opt out.",
     mediaType: 'none'
   },
   registration_deadline: {
@@ -140,6 +140,9 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
   const [timezone, setTimezone] = useState(initialData?.timezone || 'Asia/Kolkata');
   // Managers ALWAYS require Doctor approval
   const [requiresApproval, setRequiresApproval] = useState(isManager ? true : (initialData?.requiresApproval ?? false));
+  const [allowPromotionalOverride, setAllowPromotionalOverride] = useState(
+    Boolean(initialData?.allowPromotionalOverride ?? initialData?.category === 'discount_offer')
+  );
   const [internalNotes, setInternalNotes] = useState(initialData?.internalNotes || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -279,6 +282,9 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
     setMessage(tmpl.text);
     setMediaType(tmpl.mediaType);
     if (tmpl.sampleMedia) setMediaUrl(tmpl.sampleMedia);
+    if (cat === 'discount_offer') {
+      setAllowPromotionalOverride(true);
+    }
   };
 
   const handleSubmit = async (isDraft: boolean = false, sendImmediately: boolean = false) => {
@@ -335,6 +341,7 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
         requiresApproval: isManager ? true : (sendImmediately ? false : requiresApproval),
         isDoctorApproved: isDoctor ? true : false,
         internalNotes: `${internalNotes} ${selectedCamp !== 'All Camps' ? `[Camp: ${selectedCamp}]` : ''}`.trim(),
+        allowPromotionalOverride,
         cadence,
         cadenceIntervalDays: cadence !== 'none' ? cadenceIntervalDays : 1,
         cadenceOccurrences: cadence !== 'none' ? cadenceOccurrences : 1
@@ -704,6 +711,24 @@ export const CampaignComposerModal: React.FC<CampaignComposerModalProps> = ({
                 <span>Requires Doctor Approval {isManager && '(Mandatory for Manager)'}</span>
               </label>
             </div>
+
+            {/* Promotional Broadcast Permission Toggle */}
+            <label className="flex items-start gap-2 p-2.5 rounded bg-[#090d16] border border-[#1e293b] text-[11px] text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={allowPromotionalOverride}
+                onChange={(e) => setAllowPromotionalOverride(e.target.checked)}
+                className="mt-0.5 rounded bg-[#111726] border-[#1e293b] text-[#16a34a] focus:ring-0"
+              />
+              <div>
+                <span className="font-medium text-slate-200 block">
+                  Allow Promotional Message Dispatch (Bypass Daily/Weekly/Day Caps)
+                </span>
+                <span className="text-[10px] text-slate-400">
+                  Permits sending promotional offers on any day (including Sundays) without waiting 48h. Still respects member Opt-Out (STOP) and Emergency Pause.
+                </span>
+              </div>
+            </label>
           </div>
 
           {/* Right Column: Live Mobile WhatsApp Simulator (5 cols) */}

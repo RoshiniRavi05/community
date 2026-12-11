@@ -124,6 +124,7 @@ function decodeCampaignMeta(rawNotes?: string | null): {
   internalNotes?: string;
   poll?: Campaign['poll'];
   mediaFileName?: string;
+  allowPromotionalOverride?: boolean;
 } {
   if (!rawNotes) return {};
   const match = rawNotes.match(WHATSAPP_META_REGEX);
@@ -134,11 +135,13 @@ function decodeCampaignMeta(rawNotes?: string | null): {
     const parsed = JSON.parse(match[1]) as {
       poll?: Campaign['poll'];
       mediaFileName?: string;
+      allowPromotionalOverride?: boolean;
     };
     return {
       internalNotes: cleanNotes,
       poll: parsed.poll,
-      mediaFileName: parsed.mediaFileName
+      mediaFileName: parsed.mediaFileName,
+      allowPromotionalOverride: parsed.allowPromotionalOverride
     };
   } catch {
     return { internalNotes: cleanNotes };
@@ -148,15 +151,17 @@ function decodeCampaignMeta(rawNotes?: string | null): {
 function encodeCampaignMeta(
   internalNotes?: string,
   poll?: Campaign['poll'],
-  mediaFileName?: string
+  mediaFileName?: string,
+  allowPromotionalOverride?: boolean
 ): string | null {
   const cleanNotes = (internalNotes || '').replace(WHATSAPP_META_REGEX, '').trim();
-  if (!poll && !mediaFileName) {
+  if (!poll && !mediaFileName && !allowPromotionalOverride) {
     return cleanNotes || null;
   }
   const metaJson = JSON.stringify({
     ...(poll ? { poll } : {}),
-    ...(mediaFileName ? { mediaFileName } : {})
+    ...(mediaFileName ? { mediaFileName } : {}),
+    ...(allowPromotionalOverride ? { allowPromotionalOverride: true } : {})
   });
   return `${cleanNotes ? `${cleanNotes}\n` : ''}${WHATSAPP_META_PREFIX}${metaJson}-->`;
 }
@@ -182,6 +187,7 @@ function toCampaign(r: DbRow): Campaign {
     approvedBy: r.approved_by ?? undefined,
     approvedAt: r.approved_at ?? undefined,
     internalNotes: decoded.internalNotes,
+    allowPromotionalOverride: decoded.allowPromotionalOverride,
     totalRecipients: r.total_recipients ?? 0,
     sentCount: r.sent_count ?? 0,
     deliveredCount: r.delivered_count ?? 0,
@@ -218,7 +224,7 @@ function fromCampaign(c: Campaign): DbRow {
     is_doctor_approved: Boolean(c.isDoctorApproved),
     approved_by: c.approvedBy ?? null,
     approved_at: c.approvedAt ?? null,
-    internal_notes: encodeCampaignMeta(c.internalNotes, c.poll, c.mediaFileName),
+    internal_notes: encodeCampaignMeta(c.internalNotes, c.poll, c.mediaFileName, c.allowPromotionalOverride),
     total_recipients: c.totalRecipients ?? 0,
     sent_count: c.sentCount ?? 0,
     delivered_count: c.deliveredCount ?? 0,

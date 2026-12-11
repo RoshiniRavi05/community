@@ -90,6 +90,7 @@ export interface Campaign {
   approvedBy?: string;
   approvedAt?: string;
   internalNotes?: string;
+  allowPromotionalOverride?: boolean;
   totalRecipients: number;
   sentCount: number;
   deliveredCount: number;

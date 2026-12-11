@@ -12,10 +12,12 @@ import { DiscountsView } from '@/components/discounts/DiscountsView';
 import { AutomationMonitorView } from '@/components/monitor/AutomationMonitorView';
 import { WhatsAppIntegrationView } from '@/components/whatsapp/WhatsAppIntegrationView';
 import { AnalyticsView } from '@/components/analytics/AnalyticsView';
+import { NotificationsView } from '@/components/notifications/NotificationsView';
 import { SettingsView } from '@/components/settings/SettingsView';
 import { CampaignComposerModal } from '@/components/scheduler/CampaignComposerModal';
 import { CareAlarmModal } from '@/components/alarms/CareAlarmModal';
 import { LoginView } from '@/components/auth/LoginView';
+import { buildNotificationFeed } from '@/lib/notifications/activity';
 import { Sun, Moon, Stethoscope, ClipboardCheck, ArrowLeftRight, LogOut } from 'lucide-react';
 import { AppState, Campaign, Member, SocialMediaPost, CampEvent, DiscountOffer, AntiSpamSettings, CareAlarm, AuthUser } from '@/lib/db/types';
 
@@ -674,6 +676,7 @@ export default function Home() {
     const now = Date.now();
     return t >= now && t <= now + 7 * 24 * 3600 * 1000;
   }).length;
+  const notificationsCount = buildNotificationFeed(data).feedItems.length;
 
   return (
     <div className="flex min-h-screen bg-[var(--bg-app)] text-[var(--text-main)] font-sans antialiased transition-colors">
@@ -693,6 +696,7 @@ export default function Home() {
         unresolvedErrorsCount={unresolvedErrorsCount}
         scheduledNext7DaysCount={scheduledNext7DaysCount}
         membersCount={data.members.length}
+        notificationsCount={notificationsCount}
         onOpenCareAlarms={() => setIsCareAlarmModalOpen(true)}
         activeCareAlarmsCount={data.careAlarms?.filter(a => a.isActive).length ?? 0}
         currentUser={currentUser}
@@ -717,6 +721,7 @@ export default function Home() {
                 {activeTab === 'camps' && 'Organise camps, registrations and upcoming activities.'}
                 {activeTab === 'social' && 'Manage social content and share updates with your community.'}
                 {activeTab === 'analytics' && 'Understand your community\'s growth and communication performance.'}
+                {activeTab === 'notifications' && 'Real-time member joins, leaves, and collective broadcast read receipts.'}
                 {activeTab === 'whatsapp' && 'Manage your WhatsApp connection and integration settings.'}
                 {activeTab === 'settings' && 'Operations guide, role authority permissions, FAQs, and dispatch safeguards.'}
                 {activeTab === 'logs' && 'Audit logs and delivery tracking of dispatched dispatches.'}
@@ -931,6 +936,17 @@ export default function Home() {
                 data={data}
                 onToggleEmergencyPause={handleToggleEmergencyPause}
                 onStopAllScheduled={handleStopAllScheduled}
+              />
+            </div>
+          )}
+
+          {activeTab === 'notifications' && (
+            <div className="theme-card p-6 shadow-xs">
+              <NotificationsView
+                data={data}
+                onRefresh={() => fetchData(false)}
+                isSyncing={isSyncing}
+                onNavigateToTab={(tab) => setActiveTab(tab)}
               />
             </div>
           )}

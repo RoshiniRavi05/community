@@ -232,6 +232,8 @@ async function connectToWhatsApp(): Promise<void> {
 
       // Baileys status: 3 = DELIVERY_ACK, 4 = READ, 5 = PLAYED
       if (status < 3) continue;
+      // Ignore bare group self-acks where no individual participant JID is present
+      if (!item.key?.participant && item.key?.remoteJid?.endsWith('@g.us')) continue;
       const normalizedStatus = status >= 4 ? 'read' : 'delivered';
       const participantPhone = jidToPhone(item.key?.participant || item.key?.remoteJid);
 

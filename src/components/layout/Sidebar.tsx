@@ -15,7 +15,8 @@ import {
   ClipboardCheck,
   ArrowLeftRight,
   LogOut,
-  UserCheck
+  UserCheck,
+  Bell
 } from 'lucide-react';
 import { AuthUser } from '@/lib/db/types';
 
@@ -29,6 +30,7 @@ export type ActiveTab =
   | 'camps'
   | 'social'
   | 'analytics'
+  | 'notifications'
   | 'monitor'
   | 'whatsapp'
   | 'logs'
@@ -44,6 +46,7 @@ interface SidebarProps {
   membersCount?: number;
   onOpenCareAlarms?: () => void;
   activeCareAlarmsCount?: number;
+  notificationsCount?: number;
   currentUser?: AuthUser | null;
   onSwitchRole?: () => void;
   onLogout?: () => void;
@@ -53,6 +56,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeTab,
   setActiveTab,
   emergencyPauseActive = false,
+  notificationsCount = 0,
   currentUser,
   onSwitchRole,
   onLogout
@@ -235,6 +239,26 @@ export const Sidebar: React.FC<SidebarProps> = ({
           >
             <MessageCircle strokeWidth={1.75} className="w-[19px] h-[19px] shrink-0 text-[#D9D6CC]/85" />
             <span className="truncate">WhatsApp Integration</span>
+          </button>
+
+          {/* 8. Notifications */}
+          <button
+            onClick={() => setActiveTab('notifications')}
+            className={`w-full flex items-center justify-between gap-2 px-4 py-2.5 rounded-xl text-[13.5px] font-medium transition-all text-left ${
+              currentTab === 'notifications'
+                ? 'bg-[#556947] text-white font-semibold'
+                : 'text-[#D9D6CC]/80 hover:text-white hover:bg-white/5'
+            }`}
+          >
+            <div className="flex items-center gap-3.5 min-w-0">
+              <Bell strokeWidth={1.75} className="w-[19px] h-[19px] shrink-0 text-[#D9D6CC]/85" />
+              <span className="truncate">Notifications</span>
+            </div>
+            {notificationsCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-[#87936C]/35 text-white tabular-nums shrink-0">
+                {notificationsCount > 99 ? '99+' : notificationsCount}
+              </span>
+            )}
           </button>
         </nav>
       </div>

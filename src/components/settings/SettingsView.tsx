@@ -342,12 +342,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <input
                   type="number"
                   min={1}
-                  max={5}
+                  max={20}
                   value={form.maxPromotionalPerDay}
                   onChange={(e) => setForm({ ...form, maxPromotionalPerDay: Number(e.target.value) })}
                   className="w-full bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md px-2.5 py-1 text-[var(--text-main)] font-mono text-xs focus:outline-none focus:border-[#87936C]"
                 />
-                <span className="text-[10px] text-[var(--text-sub)] block">Default: 1 broadcast per recipient</span>
+                <span className="text-[10px] text-[var(--text-sub)] block">Up to 20 promotional broadcasts/day</span>
               </div>
 
               <div className="p-3.5 rounded-lg bg-[var(--bg-app)] border border-[var(--border-card)] space-y-1.5">
@@ -355,25 +355,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 <input
                   type="number"
                   min={1}
-                  max={7}
+                  max={50}
                   value={form.maxPromotionalPerWeek}
                   onChange={(e) => setForm({ ...form, maxPromotionalPerWeek: Number(e.target.value) })}
                   className="w-full bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md px-2.5 py-1 text-[var(--text-main)] font-mono text-xs focus:outline-none focus:border-[#87936C]"
                 />
-                <span className="text-[10px] text-[var(--text-sub)] block">Default: 2 broadcasts per recipient</span>
+                <span className="text-[10px] text-[var(--text-sub)] block">Up to 50 promotional broadcasts/week</span>
               </div>
 
               <div className="p-3.5 rounded-lg bg-[var(--bg-app)] border border-[var(--border-card)] space-y-1.5">
                 <label className="text-[var(--text-main)] font-medium block text-[11px]">Minimum Interval (Hours)</label>
                 <input
                   type="number"
-                  min={12}
+                  min={0}
                   max={168}
                   value={form.minIntervalHours}
                   onChange={(e) => setForm({ ...form, minIntervalHours: Number(e.target.value) })}
                   className="w-full bg-[var(--bg-card)] border border-[var(--border-card)] rounded-md px-2.5 py-1 text-[var(--text-main)] font-mono text-xs focus:outline-none focus:border-[#87936C]"
                 />
-                <span className="text-[10px] text-[var(--text-sub)] block">Default: 48 hours between promotions</span>
+                <span className="text-[10px] text-[var(--text-sub)] block">0 = no cooldown between promotional sends</span>
               </div>
             </div>
           </div>

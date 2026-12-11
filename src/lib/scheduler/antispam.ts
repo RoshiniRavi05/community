@@ -63,6 +63,12 @@ export function validateMessageAgainstAntiSpam(
     };
   }
 
+  // Promotional Dispatch Override: still honors Emergency Pause + Opt-Out suppression above,
+  // while permitting promotional offers on any day / frequency window when explicitly enabled.
+  if (campaign.allowPromotionalOverride) {
+    return { allowed: true };
+  }
+
   // 3. Quiet Hours Check
   if (isWithinQuietHours(settings, now)) {
     return {
