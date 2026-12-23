@@ -28,6 +28,17 @@ const SCHEDULER_CRON_URL = (process.env.SCHEDULER_CRON_URL || '').trim();
 const CRON_SECRET = (process.env.CRON_SECRET || '').trim();
 const AUTH_DIR = path.resolve(process.env.AUTH_DIR || './auth_info');
 
+function clearAuthDirectory(dir: string) {
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+    return;
+  }
+  // Remove contents inside dir rather than dir itself so Docker/Render disk mount points never throw EBUSY
+  for (const entry of fs.readdirSync(dir)) {
+    fs.rmSync(path.join(dir, entry), { recursive: true, force: true });
+  }
+}
+
 const logger = pino({ level: process.env.LOG_LEVEL || 'info' });
 const baileysLogger = pino({ level: 'warn' });
 
@@ -184,7 +195,7 @@ async function connectToWhatsApp(): Promise<void> {
 
       if (!shouldReconnect) {
         logger.warn('WhatsApp session logged out; clearing auth directory for fresh QR pairing.');
-        fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+        clearAuthDirectory(AUTH_DIR);
         state.phoneNumber = null;
         state.pushName = null;
         reconnectTimer = setTimeout(() => {
@@ -569,7 +580,7 @@ app.post('/logout', authenticateWorker, async (_req: Request, res: Response) => 
     if (sock) {
       await sock.logout().catch(() => {});
     }
-    fs.rmSync(AUTH_DIR, { recursive: true, force: true });
+    clearAuthDirectory(AUTH_DIR);
     state.status = 'disconnected';
     state.phoneNumber = null;
     state.pushName = null;
